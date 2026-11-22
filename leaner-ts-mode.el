@@ -50,6 +50,8 @@
 (autoload 'leaner-ts-find-module "leaner-ts-search" nil t)
 (autoload 'leaner-ts-module-completion-at-point "leaner-ts-search")
 
+(declare-function eglot-managed-p "eglot")
+
 (defgroup leaner-ts nil
   "Lean 4 major mode using tree-sitter."
   :prefix "leaner-ts-"
@@ -444,6 +446,16 @@ Git and a C compiler must be available on the variable `exec-path'."
           (message "Installed tree-sitter-lean-flat %s" leaner-ts--grammar-revision))
       (delete-directory work t))))
 
+(defvar-local leaner-ts--processing 0
+  "Number of Lean processing ranges in the current buffer.")
+
+(defun leaner-ts--eglot-managed ()
+  "Configure buffer-local progress when Eglot manages a Lean buffer."
+  (unless (eglot-managed-p) (setq leaner-ts--processing 0))
+  (setq-local mode-line-process
+              '(:eval (when (> leaner-ts--processing 0)
+                        (format " Lean:%d" leaner-ts--processing)))))
+
 ;;;###autoload
 (define-derived-mode leaner-ts-mode prog-mode "Lean"
   "Edit Lean 4 with the flat tree-sitter grammar.
@@ -458,6 +470,7 @@ Indentation follows lexical layout and preserves explicit proof indentation."
   (add-hook 'project-find-functions #'leaner-ts--project-find nil t)
   (add-hook 'completion-at-point-functions #'leaner-ts-module-completion-at-point nil t)
   (add-hook 'completion-at-point-functions #'leaner-ts-symbol-completion-at-point nil t)
+  (add-hook 'eglot-managed-mode-hook #'leaner-ts--eglot-managed nil t)
   (let ((root (leaner-ts--project-find default-directory)))
     (setq-local compile-command
                 (if root (concat "lake -d " (shell-quote-argument (project-root root)) " build")
@@ -465,10 +478,10 @@ Indentation follows lexical layout and preserves explicit proof indentation."
   (unless (treesit-ready-p 'leanflat)
     (user-error "Install the Lean grammar with M-x leaner-ts-install-grammar"))
   (treesit-parser-create 'leanflat)
-  (unless (condition-case nil
-              (progn (treesit-query-compile 'leanflat '((keyword) @keyword) t) t)
-            (treesit-query-error nil))
-    (user-error "Expected tree-sitter-lean-flat; reinstall with M-x leaner-ts-install-grammar and restart Emacs"))
+  (condition-case nil
+      (treesit-query-compile 'leanflat '((keyword) @keyword) t)
+    (treesit-query-error
+     (user-error "Expected tree-sitter-lean-flat; reinstall with M-x leaner-ts-install-grammar and restart Emacs")))
   (setq-local treesit-font-lock-settings (leaner-ts--font-lock-settings)
               treesit-font-lock-feature-list
               '((comment doc string) (keyword type error definition) (number attribute))

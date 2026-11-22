@@ -33,9 +33,6 @@
 (add-to-list 'eglot-server-programs
              '((leaner-ts-mode :language-id "lean4") . (leaner-ts-eglot-server "lake" "serve")))
 
-(defvar-local leaner-ts--processing 0
-  "Number of Lean processing ranges in the current buffer.")
-
 (cl-defmethod eglot-client-capabilities ((_server leaner-ts-eglot-server))
   "Advertise Lean refresh support for the server."
   (let* ((capabilities (copy-tree (cl-call-next-method)))
@@ -67,16 +64,6 @@
     (with-current-buffer buffer
       (setq leaner-ts--processing (length processing))
       (force-mode-line-update))))
-
-(defun leaner-ts--eglot-managed ()
-  "Configure buffer-local progress when Eglot manages a Lean buffer."
-  (when (derived-mode-p 'leaner-ts-mode)
-    (unless (eglot-managed-p) (setq leaner-ts--processing 0))
-    (setq-local mode-line-process
-                '(:eval (when (> leaner-ts--processing 0)
-                          (format " Lean:%d" leaner-ts--processing))))))
-
-(add-hook 'eglot-managed-mode-hook #'leaner-ts--eglot-managed)
 
 (cl-defmethod leaner-ts-lsp-current ()
   "Return the current Eglot connection for Lean."
