@@ -138,6 +138,24 @@
                     (outline-invisible-p (save-excursion (goto-char (point-min)) (search-forward "boom")))))
             '(("All messages") nil))))
 
+(cort-deftest leaner-ts-mode/infoview-traces
+  '((:equal (with-temp-buffer
+              (leaner-ts--insert-tagged '(:append [(:text "a ") (:tag ["highlighted" (:text "match")])]))
+              (list (buffer-string) (get-text-property 3 'face)))
+            '("a match" leaner-ts-infoview-match))
+    (:equal (with-temp-buffer
+              (let ((inhibit-read-only t))
+                (leaner-ts--insert-tagged
+                 '(:tag [(:trace (:indent 0 :cls "C" :collapsed t :msg (:text "root")
+                                  :children (:strict [(:tag [(:trace (:indent 1 :cls "D" :collapsed nil
+                                                                      :msg (:text "child") :children (:strict [])))
+                                                             (:text "")])])))
+                         (:text "")]))
+                (let ((collapsed (buffer-string)))
+                  (leaner-ts--info-expand-trace (button-at (text-property-not-all (point-min) (point-max) 'leaner-ts-strict nil)))
+                  (list collapsed (buffer-string)))))
+            '("[C] root ▶\n" "[C] root\n  [D] child\n"))))
+
 (cort-deftest leaner-ts-mode/infoview-messages
   '((:equal (mapcar (lambda (line)
                       (leaner-ts--diagnostic-on-line-p

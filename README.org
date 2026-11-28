@@ -94,7 +94,9 @@ Move point onto a term to highlight the whole subexpression and see
 visits its definition when Lean provides a location. Each message shows its
 severity and a =File:line:column= button that jumps to the source. A
 suggestion from =exact?=, =simp?= and similar tactics shows an =[apply]=
-button that replaces the tactic in the source. =▶= expands a lazy trace.
+button that replaces the tactic in the source. =▶= expands a trace, and =s=
+on a message searches its traces: Lean highlights the matches and expands the
+traces that contain them, and an empty search restores the message.
 =TAB= moves between buttons.
 
 In the infoview, =g= refreshes, =f= freezes or resumes automatic updates,

@@ -169,7 +169,14 @@
                 (leaner-ts-test--await
                  (lambda () (with-current-buffer info
                               (not (get-text-property pos 'leaner-ts-lazy)))) "lazy trace expansion")
-                (push t checks)))
+                (push t checks))
+              (goto-char (point-min)) (search-forward "[Meta.synthInstance]")
+              (leaner-ts-infoview-search-trace "instInhabitedNat")
+              (leaner-ts-test--await
+               (lambda () (with-current-buffer info
+                            (text-property-any (point-min) (point-max) 'face 'leaner-ts-infoview-match)))
+               "trace search")
+              (push (and (string-match-p "result instInhabitedNat" (buffer-string)) t) checks))
             (push (leaner-ts-test--try-this source info) checks)
             (goto-char (point-max))
             (insert "\nexample : True := by\n  exact missingIdentifier\n")
@@ -246,7 +253,7 @@
       (delete-file lsp-session-file))))
 
 (cort-deftest leaner-ts-mode/real-server
-  '((:eq (leaner-ts-test--integration) 16)))
+  '((:eq (leaner-ts-test--integration) 17)))
 
 (cort-deftest leaner-ts-mode/real-server-lsp-mode
   '((:eq (leaner-ts-test--lsp-mode-integration) 5)))

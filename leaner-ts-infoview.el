@@ -173,6 +173,10 @@ displayed by their alternative text.")
   "Face for the turnstile before a goal in the Lean infoview."
   :group 'leaner-ts)
 
+(defface leaner-ts-infoview-match '((t :inherit match))
+  "Face for text matching a trace search in the Lean infoview."
+  :group 'leaner-ts)
+
 (defface leaner-ts-infoview-term-highlight '((t :inherit highlight))
   "Face for the expression at point in the Lean infoview."
   :group 'leaner-ts)
@@ -214,6 +218,9 @@ displayed by their alternative text.")
            (body (aref tag 1))
            (start (point)))
       (cond
+       ((equal meta "highlighted")
+        (leaner-ts--insert-tagged body)
+        (add-face-text-property start (point) 'leaner-ts-infoview-match))
        ((plist-member meta :expr) (leaner-ts--insert-tagged (plist-get meta :expr)))
        ((plist-member meta :goal)
         (let ((leaner-ts--render-headings nil))
@@ -337,9 +344,16 @@ HELP is shown when the mouse is over the button."
     (leaner-ts--insert-tagged (plist-get trace :msg))
     (put-text-property start (point) 'wrap-prefix (concat indent "    "))
     (cond
-     ((plist-member children :strict)
+     ((and (plist-member children :strict) (not (eq (plist-get trace :collapsed) t)))
       (insert "\n")
       (mapc #'leaner-ts--insert-tagged (plist-get children :strict)))
+     ((plist-member children :strict)
+      (insert " ")
+      (insert-text-button "▶" 'follow-link t
+                          'leaner-ts-strict (plist-get children :strict)
+                          'help-echo "RET: expand this trace"
+                          'action #'leaner-ts--info-expand-trace)
+      (insert "\n"))
      ((plist-member children :lazy)
       (insert " ")
       (insert-text-button "▶" 'follow-link t
@@ -380,10 +394,16 @@ HELP is shown when the mouse is over the button."
                            'help-echo "RET: go to this message in the source"
                            'action #'leaner-ts--info-visit-source)
        (buffer-string))))
-  (let ((leaner-ts--render-headings nil))
-    (leaner-ts--insert-tagged (plist-get diagnostic :message)))
+  (leaner-ts--insert-message (plist-get diagnostic :message) (plist-get diagnostic :message))
   (unless (bolp) (insert "\n"))
   (insert "\n"))
+
+(defun leaner-ts--insert-message (message value)
+  "Insert VALUE as the body of MESSAGE, which a trace search starts from."
+  (let ((start (point))
+        (leaner-ts--render-headings nil))
+    (leaner-ts--insert-tagged value)
+    (put-text-property start (point) 'leaner-ts-message message)))
 
 (defun leaner-ts--info-render (goals term diagnostics line)
   "Render GOALS, TERM and the file's DIAGNOSTICS for the cursor LINE.
@@ -453,8 +473,8 @@ The display options of the current infoview apply."
           (remove-list-of-text-properties
            (point-min) (point-max)
            '(button category action follow-link help-echo mouse-face face
-                    leaner-ts-info leaner-ts-path leaner-ts-lazy leaner-ts-edit
-                    leaner-ts-source leaner-ts-heading))
+                    leaner-ts-info leaner-ts-path leaner-ts-lazy leaner-ts-strict
+                    leaner-ts-edit leaner-ts-source leaner-ts-heading leaner-ts-message))
           (let ((pos 0))
             (while (< pos (length text))
               (let ((next (next-property-change pos text (length text))))
@@ -716,6 +736,7 @@ recorded in `leaner-ts--info-folded'."
   "g" #'revert-buffer
   "f" #'leaner-ts-infoview-freeze-mode
   "t" #'leaner-ts-infoview-toggle-option
+  "s" #'leaner-ts-infoview-search-trace
   "p" #'leaner-ts-infoview-pin
   "M-." #'leaner-ts--info-definition)
 
@@ -840,12 +861,32 @@ When the buffer has no Lean server, call `leaner-ts-infoview-start-function'."
        (leaner-ts--info-rpc-error buffer error)
        (message "Lean definition: %s" (plist-get error :message))))))
 
+(defun leaner-ts--info-trace-button-region (button)
+  "Return the region of BUTTON with its leading space and trailing newline."
+  (let ((start (button-start button))
+        (end (button-end button)))
+    (list (if (eq (char-before start) ?\s) (1- start) start)
+          (if (eq (char-after end) ?\n) (1+ end) end))))
+
 (defun leaner-ts--info-expand-trace (button)
+  "Expand the trace represented by BUTTON."
+  (if (button-get button 'leaner-ts-strict)
+      (let ((inhibit-read-only t)
+            (children (button-get button 'leaner-ts-strict)))
+        (pcase-let ((`(,start ,end) (leaner-ts--info-trace-button-region button)))
+          (save-excursion
+            (delete-region start end)
+            (goto-char start)
+            (mapc #'leaner-ts--insert-tagged children))))
+    (leaner-ts--info-expand-lazy-trace button)))
+
+(defun leaner-ts--info-expand-lazy-trace (button)
   "Expand the lazy trace represented by BUTTON."
-  (let ((buffer (current-buffer))
-        (start (copy-marker (button-start button)))
-        (end (copy-marker (button-end button) t))
-        (session leaner-ts--info-session))
+  (let* ((buffer (current-buffer))
+         (region (leaner-ts--info-trace-button-region button))
+         (start (copy-marker (car region)))
+         (end (copy-marker (cadr region) t))
+         (session leaner-ts--info-session))
     (leaner-ts--rpc-call
      session leaner-ts--info-position "Lean.Widget.lazyTraceChildrenToInteractive"
      (button-get button 'leaner-ts-lazy)
@@ -863,6 +904,50 @@ When the buffer has no Lean server, call `leaner-ts-infoview-start-function'."
        (leaner-ts--info-rpc-error buffer error)
        (set-marker start nil) (set-marker end nil)
        (message "Lean trace: %s" (plist-get error :message))))))
+
+(defun leaner-ts--info-message-bounds ()
+  "Return the message at point and the region of its body."
+  (when-let* ((message (get-text-property (point) 'leaner-ts-message)))
+    (list message
+          (if (and (> (point) (point-min))
+                   (eq (get-text-property (1- (point)) 'leaner-ts-message) message))
+              (previous-single-property-change (point) 'leaner-ts-message nil (point-min))
+            (point))
+          (next-single-property-change (point) 'leaner-ts-message nil (point-max)))))
+
+(defun leaner-ts--info-replace-message (message start end value)
+  "Replace the body of MESSAGE between START and END with VALUE."
+  (let ((inhibit-read-only t))
+    (save-excursion
+      (delete-region start end)
+      (goto-char start)
+      (leaner-ts--insert-message message value))))
+
+(defun leaner-ts-infoview-search-trace (query)
+  "Highlight QUERY in the message at point and expand the traces containing it.
+An empty QUERY shows the message as Lean reported it."
+  (interactive (list (read-string "Search trace: ")))
+  (pcase-let ((`(,message ,start ,end) (or (leaner-ts--info-message-bounds)
+                                           (user-error "Move point to a Lean message"))))
+    (if (string-empty-p query)
+        (leaner-ts--info-replace-message message start end message)
+      (let ((buffer (current-buffer))
+            (session leaner-ts--info-session)
+            (start (copy-marker start))
+            (end (copy-marker end t)))
+        (leaner-ts--rpc-call
+         session leaner-ts--info-position "Lean.Widget.highlightMatches"
+         (list :query query :msg message)
+         (lambda (highlighted)
+           (when (and (buffer-live-p buffer)
+                      (with-current-buffer buffer (eq session leaner-ts--info-session)))
+             (with-current-buffer buffer
+               (leaner-ts--info-replace-message message start end highlighted)))
+           (set-marker start nil) (set-marker end nil))
+         (lambda (error)
+           (leaner-ts--info-rpc-error buffer error)
+           (set-marker start nil) (set-marker end nil)
+           (message "Lean trace search: %s" (plist-get error :message))))))))
 
 (defun leaner-ts--info-apply-edit (button)
   "Apply the source edit carried by BUTTON."
