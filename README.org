@@ -89,6 +89,8 @@ progress. The view has the sections of the VS Code infoview: =Tactic state=
 =Expected type=, =Messages= on the cursor line, and =All messages= of the
 file, nearest first.
 
+#+html: <p align="center"><img src="docs/assets/infoview.png" alt="The infoview beside a Lean proof, with two goals and the messages on the cursor line" width="880"></p>
+
 Move point onto a term to highlight the whole subexpression and see
 =expression : type= and its documentation through ElDoc; =RET= or =M-.=
 visits its definition when Lean provides a location. Each message shows its
@@ -108,6 +110,8 @@ select: =m= or =S-mouse-1= on a subexpression of a goal
 toggles its selection, =U= clears it, and moving in the source starts a new
 selection. A link such as =Generate conv= or a rewrite suggestion edits the
 source and selects the part to continue from.
+
+#+html: <p align="center"><img src="docs/assets/infoview-widget.png" alt="Mathlib's conv? panel with the subexpression (b + a) selected and its Generate conv link" width="880"></p>
 =TAB= moves between buttons.
 
 In the infoview, =g= refreshes, =f= freezes or resumes automatic updates,
