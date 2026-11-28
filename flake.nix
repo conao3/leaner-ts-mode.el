@@ -45,7 +45,7 @@
           };
           pkg = emacs.pkgs.trivialBuild {
             pname = "leaner-ts-mode";
-            version = "0.2.0";
+            version = "0.3.0";
             src = pkgs.lib.cleanSourceWith {
               src = ./.;
               filter = path: _: baseNameOf path != "test";

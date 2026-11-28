@@ -3,7 +3,7 @@
 ;; Copyright (C) 2026  Naoya Yamashita
 
 ;; Author: Naoya Yamashita <conao3@gmail.com>
-;; Version: 0.2.0
+;; Version: 0.3.0
 ;; Keywords: languages
 ;; Package-Requires: ((emacs "30.1"))
 ;; URL: https://github.com/conao3/leaner-ts-mode.el
