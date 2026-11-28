@@ -81,23 +81,28 @@ Each practice directory is detected as its own Lake project.
 
 ** Writing proofs
 
-Start the server with =C-c C-e=, then open the infoview with =C-c C-g=.
-Moving through a proof updates its goals after an idle delay. In the
-infoview, move point onto a term to see its type and documentation through
-ElDoc; =RET= or =M-.= visits its definition when Lean provides a location.
-=TAB= moves between buttons. =Expand trace= fetches lazy trace children.
-The view also refreshes when Lean reports new diagnostics or progress.
+Start the server with =C-c C-e=, then open the infoview with =C-c C-g=; it
+opens to the right of the source. Moving through a proof updates it after an
+idle delay, and it also refreshes when Lean reports new diagnostics or
+progress. The view has the sections of the VS Code infoview: =Tactic state=
+(the number of goals, each =case= with its hypotheses and =⊢= goal),
+=Expected type=, =Messages= on the cursor line, and =All messages= of the
+file, nearest first.
 
-Below the messages on the cursor line, =All messages= lists every message of
-the file, nearest first; its =line N= buttons jump to the source. A
+Move point onto a term to highlight the whole subexpression and see
+=expression : type= and its documentation through ElDoc; =RET= or =M-.=
+visits its definition when Lean provides a location. Each message shows its
+severity and a =File:line:column= button that jumps to the source. A
 suggestion from =exact?=, =simp?= and similar tactics shows an =[apply]=
-button that replaces the tactic in the source.
+button that replaces the tactic in the source. =▶= expands a lazy trace.
+=TAB= moves between buttons.
 
 In the infoview, =g= refreshes, =f= freezes or resumes automatic updates,
 =p= creates a separate view pinned to that source location, and =t= toggles a
-display option for that view. Standard Outline
-commands fold goals, hypotheses, and messages; Imenu navigates their headings.
-Closing a view releases its remote references and timers.
+display option for that view. The section and =case= headings fold with the
+Outline buttons and commands, the view keeps folded headings across updates,
+and Imenu navigates the headings. Closing a view releases its remote
+references and timers.
 
 Eglot supplies =M-.= in source buffers, =M-x eglot-rename=,
 =M-x eglot-code-actions=, and Flymake diagnostics. Use
@@ -157,11 +162,20 @@ These infoview options default to nil, except =leaner-ts-infoview-show-all-messa
 - =leaner-ts-infoview-hide-instance-assumptions=: hide instance assumptions.
 - =leaner-ts-infoview-hide-inaccessible-assumptions=: hide names with =✝=.
 - =leaner-ts-infoview-hide-let-values=: hide the values of =let= assumptions.
-- =leaner-ts-infoview-hide-goal-names=: hide case names such as =(left)=.
+- =leaner-ts-infoview-hide-goal-names=: hide case names such as =case left=.
 - =leaner-ts-infoview-show-all-messages=: list every message of the file.
 =leaner-ts-loogle-url= selects the Loogle JSON endpoint.
 
-Use =display-buffer-alist= to control where the infoview appears. For a
+=leaner-ts-infoview-display-action= places a new infoview (default: a window
+to the right); =display-buffer-alist= overrides it.
+=leaner-ts-infoview-folded-sections= lists the sections that start folded
+(default: =All messages=). The faces =leaner-ts-infoview-section=,
+=leaner-ts-infoview-goal-count=, =leaner-ts-infoview-case=,
+=leaner-ts-infoview-hypothesis=, =leaner-ts-infoview-inaccessible=,
+=leaner-ts-infoview-turnstile= and =leaner-ts-infoview-term-highlight= style
+the view.
+
+For a
 one-line goal in source-buffer ElDoc, add =leaner-ts-eldoc-goal= to that
 buffer's =eldoc-documentation-functions= after loading =leaner-ts-infoview=.
 

@@ -108,9 +108,9 @@
           (setq info (leaner-ts-infoview))
           (leaner-ts-test--await (lambda () (with-current-buffer info leaner-ts--info-session)) "initial infoview")
           (with-current-buffer info
-            (push (and (string-match-p "Goal 1 (left)" (buffer-string))
+            (push (and (string-match-p "^2 goals\ncase left$" (buffer-string))
                        (string-match-p "⊢ q" (buffer-string))
-                       (string-match-p "^\\* All messages" (buffer-string)) t) checks)
+                       (string-match-p "^All messages (" (buffer-string)) t) checks)
             (goto-char (point-min)) (search-forward "⊢ q") (backward-char)
             (let* ((session leaner-ts--info-session)
                    (ref (get-text-property (point) 'leaner-ts-info))
@@ -228,7 +228,7 @@
           (setq info (leaner-ts-infoview))
           (leaner-ts-test--await (lambda () (with-current-buffer info leaner-ts--info-session)) "initial infoview")
           (with-current-buffer info
-            (push (and (string-match-p "Goal 1 (left)" (buffer-string))
+            (push (and (string-match-p "^2 goals\ncase left$" (buffer-string))
                        (string-match-p "⊢ q" (buffer-string)) t) checks)
             (goto-char (point-min)) (search-forward "⊢ q") (backward-char)
             (let* ((ref (get-text-property (point) 'leaner-ts-info))

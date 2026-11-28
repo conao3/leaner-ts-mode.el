@@ -73,6 +73,19 @@
   :type 'boolean
   :group 'leaner-ts)
 
+(defcustom leaner-ts-infoview-display-action
+  '((display-buffer-reuse-window display-buffer-in-direction)
+    (direction . right)
+    (window-width . 0.4))
+  "Action used to display a new infoview; `display-buffer-alist' overrides it."
+  :type 'sexp
+  :group 'leaner-ts)
+
+(defcustom leaner-ts-infoview-folded-sections '("All messages")
+  "Sections of a new infoview whose bodies start hidden."
+  :type '(repeat string)
+  :group 'leaner-ts)
+
 (defcustom leaner-ts-infoview-show-all-messages t
   "Non-nil means list every message of the file below the cursor's messages."
   :type 'boolean
@@ -117,14 +130,56 @@ displayed by their alternative text.")
   "Timer refreshing this infoview after the server reported new results.")
 (defvar-local leaner-ts--info-fetch-start nil
   "Time at which the request in flight started, or nil when none is.")
+(defvar-local leaner-ts--info-folded nil
+  "Keys of the headings whose bodies this infoview keeps hidden.")
+
 (defvar-local leaner-ts--info-rendered nil
   "Text of the last rendering from the server, before local expansions.")
 (defvar leaner-ts--render-info nil
   "Dynamically bound reference for the innermost rendered expression.")
 
+(defvar leaner-ts--render-path nil
+  "References of the expressions around the rendered text, innermost first.")
+
+(defvar leaner-ts--render-headings t
+  "Non-nil when rendered goals become outline headings.")
+
+(defvar leaner-ts--render-source nil
+  "Name of the source buffer shown in message locations.")
+
 (defvar leaner-ts-infoview-freeze-mode)
 
+(defface leaner-ts-infoview-section '((t :inherit bold))
+  "Face for section headings in the Lean infoview."
+  :group 'leaner-ts)
+
+(defface leaner-ts-infoview-goal-count '((t :inherit (bold font-lock-function-name-face)))
+  "Face for the number of goals in the Lean infoview."
+  :group 'leaner-ts)
+
+(defface leaner-ts-infoview-case '((t :inherit (bold font-lock-keyword-face)))
+  "Face for the `case' keyword of goal names in the Lean infoview."
+  :group 'leaner-ts)
+
+(defface leaner-ts-infoview-hypothesis '((t :inherit (bold font-lock-variable-name-face)))
+  "Face for hypothesis names in the Lean infoview."
+  :group 'leaner-ts)
+
+(defface leaner-ts-infoview-inaccessible '((t :inherit shadow))
+  "Face for inaccessible hypothesis names in the Lean infoview."
+  :group 'leaner-ts)
+
+(defface leaner-ts-infoview-turnstile '((t :inherit font-lock-keyword-face))
+  "Face for the turnstile before a goal in the Lean infoview."
+  :group 'leaner-ts)
+
+(defface leaner-ts-infoview-term-highlight '((t :inherit highlight))
+  "Face for the expression at point in the Lean infoview."
+  :group 'leaner-ts)
+
 (define-button-type 'leaner-ts-term
+  'face nil
+  'mouse-face 'highlight
   'follow-link t
   'help-echo "RET: definition; move point here for type and documentation"
   'action #'leaner-ts--info-definition)
@@ -142,7 +197,8 @@ displayed by their alternative text.")
 (defun leaner-ts--insert-text (text)
   "Insert TEXT with an expression button when a reference is available."
   (if (and leaner-ts--render-info (not (string-empty-p text)))
-      (insert-text-button text 'type 'leaner-ts-term 'leaner-ts-info leaner-ts--render-info)
+      (insert-text-button text 'type 'leaner-ts-term 'leaner-ts-info leaner-ts--render-info
+                          'leaner-ts-path leaner-ts--render-path)
     (insert text)))
 
 (defun leaner-ts--insert-tagged (value)
@@ -159,17 +215,30 @@ displayed by their alternative text.")
            (start (point)))
       (cond
        ((plist-member meta :expr) (leaner-ts--insert-tagged (plist-get meta :expr)))
-       ((plist-member meta :goal) (leaner-ts--insert-goal (plist-get meta :goal) "Goal" 3))
+       ((plist-member meta :goal)
+        (let ((leaner-ts--render-headings nil))
+          (unless (bolp) (insert "\n"))
+          (leaner-ts--insert-goal (plist-get meta :goal))))
        ((plist-member meta :widget) (leaner-ts--insert-widget (plist-get meta :widget)))
        ((plist-member meta :trace) (leaner-ts--insert-trace (plist-get meta :trace)))
-       (t (let ((leaner-ts--render-info (or (plist-get meta :info) leaner-ts--render-info)))
-            (leaner-ts--insert-tagged body))))
+       ((plist-get meta :info)
+        (let* ((leaner-ts--render-info (plist-get meta :info))
+               (leaner-ts--render-path (cons leaner-ts--render-info leaner-ts--render-path)))
+          (leaner-ts--insert-tagged body)))
+       (t (leaner-ts--insert-tagged body)))
       (when-let* ((diff (plist-get meta :diffStatus)))
         (add-face-text-property start (point)
-                                (pcase diff
-                                  ((or "wasInserted" "willInsert") 'diff-added)
-                                  ((or "wasDeleted" "willDelete") 'diff-removed)
-                                  (_ 'font-lock-warning-face)) t))))))
+                                (if (string-prefix-p "was" diff) 'diff-added 'diff-removed)
+                                t))))))
+
+(defun leaner-ts--insert-heading (level &rest strings)
+  "Insert STRINGS as a line that is an outline heading at LEVEL.
+With a nil LEVEL, or while rendering a message, insert a plain line."
+  (let ((start (point)))
+    (apply #'insert strings)
+    (when (and level leaner-ts--render-headings)
+      (put-text-property start (point) 'leaner-ts-heading level))
+    (insert "\n")))
 
 (define-button-type 'leaner-ts-edit
   'follow-link t
@@ -226,47 +295,59 @@ HELP is shown when the mouse is over the button."
         (seq-remove (lambda (name) (string-search "✝" name)) names)
       names)))
 
-(defun leaner-ts--insert-hypothesis (hyp level)
-  "Insert HYP as an outline entry at LEVEL unless display options hide it."
+(defun leaner-ts--insert-hypothesis (hyp)
+  "Insert HYP as a line unless display options hide it."
   (let ((names (leaner-ts--hypothesis-names hyp)))
     (unless (or (null names)
                 (and leaner-ts-infoview-hide-type-assumptions (eq (plist-get hyp :isType) t))
                 (and leaner-ts-infoview-hide-instance-assumptions (eq (plist-get hyp :isInstance) t)))
-      (insert (make-string level ?*) " " (string-join names " ") " : ")
+      (insert (mapconcat (lambda (name)
+                           (propertize name 'face (if (string-search "✝" name)
+                                                      'leaner-ts-infoview-inaccessible
+                                                    'leaner-ts-infoview-hypothesis)))
+                         names " ")
+              " : ")
       (leaner-ts--insert-tagged (plist-get hyp :type))
       (when-let* ((value (and (not leaner-ts-infoview-hide-let-values) (plist-get hyp :val))))
         (insert " := ") (leaner-ts--insert-tagged value))
       (insert "\n"))))
 
-(defun leaner-ts--insert-goal (goal title level)
-  "Insert GOAL under TITLE as an outline heading at LEVEL."
-  (insert (make-string level ?*) " " title)
+(defun leaner-ts--insert-goal (goal &optional level)
+  "Insert GOAL, with its case name as an outline heading at LEVEL."
   (when-let* ((name (and (not leaner-ts-infoview-hide-goal-names) (plist-get goal :userName))))
-    (insert " (" name ")"))
-  (insert "\n")
+    (leaner-ts--insert-heading level (propertize "case" 'face 'leaner-ts-infoview-case) " " name))
   (let ((target (lambda ()
-                  (insert (make-string (1+ level) ?*) " " (or (plist-get goal :goalPrefix) "⊢ "))
+                  (insert (propertize (string-trim-right (or (plist-get goal :goalPrefix) "⊢ "))
+                                      'face 'leaner-ts-infoview-turnstile)
+                          " ")
                   (leaner-ts--insert-tagged (plist-get goal :type))
                   (insert "\n"))))
     (when leaner-ts-infoview-goal-first (funcall target))
-    (mapc (lambda (hyp) (leaner-ts--insert-hypothesis hyp (1+ level))) (plist-get goal :hyps))
-    (unless leaner-ts-infoview-goal-first (funcall target)))
-  (insert "\n"))
+    (mapc #'leaner-ts--insert-hypothesis (plist-get goal :hyps))
+    (unless leaner-ts-infoview-goal-first (funcall target))))
 
 (defun leaner-ts--insert-trace (trace)
   "Insert a TRACE node with strict or lazy children."
-  (let ((children (plist-get trace :children)))
-    (insert "\n*** " (plist-get trace :cls) "\n")
+  (let ((children (plist-get trace :children))
+        (indent (make-string (* 2 (or (plist-get trace :indent) 0)) ?\s))
+        start)
+    (unless (bolp) (insert "\n"))
+    (setq start (point))
+    (insert indent (propertize (format "[%s] " (plist-get trace :cls)) 'face 'shadow))
     (leaner-ts--insert-tagged (plist-get trace :msg))
-    (insert "\n")
+    (put-text-property start (point) 'wrap-prefix (concat indent "    "))
     (cond
      ((plist-member children :strict)
+      (insert "\n")
       (mapc #'leaner-ts--insert-tagged (plist-get children :strict)))
      ((plist-member children :lazy)
-      (insert-text-button "Expand trace" 'follow-link t
+      (insert " ")
+      (insert-text-button "▶" 'follow-link t
                           'leaner-ts-lazy (plist-get children :lazy)
+                          'help-echo "RET: expand this trace"
                           'action #'leaner-ts--info-expand-trace)
-      (insert "\n")))))
+      (insert "\n"))
+     (t (insert "\n")))))
 
 (defun leaner-ts--diagnostic-on-line-p (diagnostic line)
   "Return non-nil when DIAGNOSTIC covers LINE, as the Lean server decides."
@@ -280,63 +361,81 @@ HELP is shown when the mouse is over the button."
         (and (<= start line) (< line stop)))))
 
 (defun leaner-ts--diagnostic-label (diagnostic)
-  "Return the severity label of DIAGNOSTIC."
+  "Return the severity label of DIAGNOSTIC with its face."
   (pcase (plist-get diagnostic :severity)
-    (1 "Error") (2 "Warning") (3 "Information") (_ "Message")))
+    (1 (propertize "Error" 'face 'error))
+    (2 (propertize "Warning" 'face 'warning))
+    (3 (propertize "Information" 'face 'success))
+    (_ "Message")))
 
-(defun leaner-ts--insert-diagnostic (diagnostic level &optional location)
-  "Insert DIAGNOSTIC at outline LEVEL, with a source LOCATION button if non-nil."
-  (insert (make-string level ?*) " " (leaner-ts--diagnostic-label diagnostic))
-  (when location
-    (let ((start (plist-get (plist-get diagnostic :range) :start)))
-      (insert " ")
-      (insert-text-button (format "line %d" (1+ (plist-get start :line)))
-                          'follow-link t 'leaner-ts-source start
-                          'help-echo "RET: go to this message in the source"
-                          'action #'leaner-ts--info-visit-source)))
-  (insert "\n")
-  (leaner-ts--insert-tagged (plist-get diagnostic :message))
-  (insert "\n\n"))
+(defun leaner-ts--insert-diagnostic (diagnostic level)
+  "Insert DIAGNOSTIC under a heading at outline LEVEL with its source location."
+  (let* ((start (plist-get (plist-get diagnostic :range) :start))
+         (location (format "%s:%d:%d" (or leaner-ts--render-source "line")
+                           (1+ (plist-get start :line)) (1+ (plist-get start :character)))))
+    (leaner-ts--insert-heading
+     level (leaner-ts--diagnostic-label diagnostic) " "
+     (with-temp-buffer
+       (insert-text-button location 'follow-link t 'leaner-ts-source start
+                           'help-echo "RET: go to this message in the source"
+                           'action #'leaner-ts--info-visit-source)
+       (buffer-string))))
+  (let ((leaner-ts--render-headings nil))
+    (leaner-ts--insert-tagged (plist-get diagnostic :message)))
+  (unless (bolp) (insert "\n"))
+  (insert "\n"))
 
 (defun leaner-ts--info-render (goals term diagnostics line)
   "Render GOALS, TERM and the file's DIAGNOSTICS for the cursor LINE.
 The display options of the current infoview apply."
-  (cl-progv leaner-ts-infoview--display-options
-      (mapcar #'symbol-value leaner-ts-infoview--display-options)
-    (with-temp-buffer
-      (leaner-ts--info-render-1 goals term diagnostics line))))
+  (let ((leaner-ts--render-source
+         (and leaner-ts--info-source (marker-buffer leaner-ts--info-source)
+              (buffer-name (marker-buffer leaner-ts--info-source)))))
+    (cl-progv leaner-ts-infoview--display-options
+        (mapcar #'symbol-value leaner-ts-infoview--display-options)
+      (with-temp-buffer
+        (leaner-ts--info-render-1 goals term diagnostics line)))))
+
+(defun leaner-ts--info-section (title)
+  "Insert the section heading TITLE."
+  (leaner-ts--insert-heading 1 (propertize title 'face 'leaner-ts-infoview-section)))
 
 (defun leaner-ts--info-render-1 (goals term diagnostics line)
   "Insert GOALS, TERM and DIAGNOSTICS for LINE and return the text."
-  (insert "* Goals\n")
-  (if (length> (plist-get goals :goals) 0)
-      (cl-loop for goal across (plist-get goals :goals) for index from 1
-               do (leaner-ts--insert-goal goal (format "Goal %d" index) 2))
-    (insert "No goals at this position.\n\n"))
+  (when goals
+    (let ((list (plist-get goals :goals)))
+      (leaner-ts--info-section "Tactic state")
+      (insert (propertize (pcase (length list)
+                            (0 "No goals")
+                            (1 "1 goal")
+                            (n (format "%d goals" n)))
+                          'face 'leaner-ts-infoview-goal-count)
+              "\n")
+      (seq-doseq (goal list)
+        (leaner-ts--insert-goal goal 2)
+        (insert "\n"))
+      (when (seq-empty-p list) (insert "\n"))))
   (when term
-    (insert "* Expected type\n")
-    (leaner-ts--insert-goal term "Term" 2))
-  (insert "* Messages\n")
+    (leaner-ts--info-section "Expected type")
+    (leaner-ts--insert-goal term 2)
+    (insert "\n"))
   (let ((here (seq-filter (lambda (diagnostic) (leaner-ts--diagnostic-on-line-p diagnostic line))
                           diagnostics)))
-    (if here
-        (dolist (diagnostic here) (leaner-ts--insert-diagnostic diagnostic 2))
-      (insert "No messages on this line.\n\n")))
+    (when here
+      (leaner-ts--info-section (format "Messages (%d)" (length here)))
+      (dolist (diagnostic here) (leaner-ts--insert-diagnostic diagnostic 2))))
   (when leaner-ts-infoview-show-all-messages
-    (let ((counts (mapcar (lambda (severity)
-                            (seq-count (lambda (diagnostic)
-                                         (eql (plist-get diagnostic :severity) severity))
-                                       diagnostics))
-                          '(1 2))))
-      (insert (format "* All messages (%d errors, %d warnings, %d others)\n"
-                      (nth 0 counts) (nth 1 counts)
-                      (- (length diagnostics) (nth 0 counts) (nth 1 counts))))
-      (dolist (diagnostic
-               (seq-sort-by (lambda (diagnostic)
-                              (abs (- line (plist-get (plist-get (plist-get diagnostic :range) :start)
-                                                      :line))))
-                            #'< (append diagnostics nil)))
-        (leaner-ts--insert-diagnostic diagnostic 2 t))))
+    (leaner-ts--info-section (format "All messages (%d)" (length diagnostics)))
+    (dolist (diagnostic
+             (seq-sort-by (lambda (diagnostic)
+                            (abs (- line (plist-get (plist-get (plist-get diagnostic :range) :start)
+                                                    :line))))
+                          #'< (append diagnostics nil)))
+      (leaner-ts--insert-diagnostic diagnostic 2)))
+  (when (= (point-min) (point-max))
+    (insert "No information at this position.\n"))
+  (goto-char (point-min))
+  (while (re-search-forward "\n\n\n+" nil t) (replace-match "\n\n"))
   (buffer-string))
 
 (defun leaner-ts--info-install (text session position)
@@ -354,13 +453,20 @@ The display options of the current infoview apply."
           (remove-list-of-text-properties
            (point-min) (point-max)
            '(button category action follow-link help-echo mouse-face face
-                    leaner-ts-info leaner-ts-lazy leaner-ts-edit leaner-ts-source))
+                    leaner-ts-info leaner-ts-path leaner-ts-lazy leaner-ts-edit
+                    leaner-ts-source leaner-ts-heading))
           (let ((pos 0))
             (while (< pos (length text))
               (let ((next (next-property-change pos text (length text))))
                 (add-text-properties (1+ pos) (1+ next) (text-properties-at pos text))
                 (setq pos next)))))
-      (erase-buffer) (insert text))
+      (let ((folded (if (= (point-min) (point-max))
+                        leaner-ts-infoview-folded-sections
+                      (leaner-ts--info-folded-headings))))
+        (setq leaner-ts--info-folded folded)
+        (erase-buffer)
+        (insert text)
+        (leaner-ts--info-fold-headings folded)))
     (goto-char (min old-point (point-max)))
     (dolist (state windows)
       (when (window-live-p (car state))
@@ -425,7 +531,9 @@ new rendering has the same text as the last one."
                             (if (not (funcall valid)) (leaner-ts--rpc-close session)
                               (with-current-buffer buffer
                                 (setq header-line-format
-                                      (format "%s:%d" (buffer-name source) (1+ line)))
+                                      (format "%s:%d:%d" (buffer-name source) (1+ line)
+                                              (1+ (plist-get (plist-get position :position)
+                                                             :character))))
                                 (let ((text (leaner-ts--info-render goals term diagnostics line)))
                                   (if (and keep leaner-ts--info-session
                                            (equal (substring-no-properties text) leaner-ts--info-rendered))
@@ -489,14 +597,118 @@ KEEP is passed to `leaner-ts--info-fetch'."
   (setq leaner-ts--info-timer nil leaner-ts--info-pending nil leaner-ts--info-session nil)
   (when leaner-ts--info-source (set-marker leaner-ts--info-source nil)))
 
-(defun leaner-ts--info-index ()
-  "Return an Imenu index of goals, hypotheses and messages."
+(defun leaner-ts--info-headings ()
+  "Return the start positions of the outline headings in this infoview."
+  (let ((pos (point-min)) headings)
+    (while (setq pos (text-property-not-all pos (point-max) 'leaner-ts-heading nil))
+      (push pos headings)
+      (setq pos (or (next-single-property-change pos 'leaner-ts-heading) (point-max))))
+    (nreverse headings)))
+
+(defun leaner-ts--info-outline-search (&optional bound move backward looking-at)
+  "Search for an infoview heading using BOUND, MOVE, BACKWARD and LOOKING-AT."
+  (let* ((origin (point))
+         (headings (leaner-ts--info-headings))
+         (pos (cl-find-if
+               (lambda (pos)
+                 (cond
+                  (looking-at (= pos origin))
+                  (backward (and (< pos origin) (>= pos (or bound (point-min)))))
+                  (t (and (>= pos origin) (< pos (or bound (point-max)))))))
+               (if backward (reverse headings) headings))))
+    (if pos
+        (progn
+          (cond (looking-at)
+                (backward (goto-char pos))
+                (t (goto-char pos) (end-of-line)))
+          (set-match-data (list pos (save-excursion (goto-char pos) (line-end-position))))
+          t)
+      (when move (goto-char (or bound (if backward (point-min) (point-max)))))
+      nil)))
+
+(defun leaner-ts--info-outline-level ()
+  "Return the outline level of the infoview heading at point."
+  (or (get-text-property (line-beginning-position) 'leaner-ts-heading) 1))
+
+(defun leaner-ts--info-heading-text (pos)
+  "Return the heading text at POS without a trailing count."
+  (replace-regexp-in-string
+   " ([0-9]+)\\'" ""
+   (buffer-substring-no-properties pos (save-excursion (goto-char pos) (line-end-position)))))
+
+(defun leaner-ts--info-heading-key (pos)
+  "Return the texts of the heading at POS and its parents, joined by \" > \"."
+  (let ((level (get-text-property pos 'leaner-ts-heading))
+        (texts (list (leaner-ts--info-heading-text pos))))
+    (dolist (heading (reverse (leaner-ts--info-headings)))
+      (when (and (< heading pos) (< (get-text-property heading 'leaner-ts-heading) level))
+        (setq level (get-text-property heading 'leaner-ts-heading))
+        (push (leaner-ts--info-heading-text heading) texts)))
+    (string-join texts " > ")))
+
+(defun leaner-ts--info-folded-headings ()
+  "Return the keys of the headings whose bodies are hidden.
+A heading without a body, or inside a hidden parent, keeps the state
+recorded in `leaner-ts--info-folded'."
+  (let ((headings (leaner-ts--info-headings)))
+    (seq-keep (lambda (pos)
+                (let* ((key (leaner-ts--info-heading-key pos))
+                       (level (get-text-property pos 'leaner-ts-heading))
+                       (end (save-excursion (goto-char pos) (line-end-position)))
+                       (next (or (cl-find-if (lambda (heading)
+                                               (and (> heading pos)
+                                                    (<= (get-text-property heading 'leaner-ts-heading)
+                                                        level)))
+                                             headings)
+                                 (point-max))))
+                  (when (if (or (outline-invisible-p pos)
+                                (string-blank-p (buffer-substring-no-properties end next)))
+                            (member key leaner-ts--info-folded)
+                          (outline-invisible-p (save-excursion (goto-char pos) (line-end-position 2))))
+                    key)))
+              headings)))
+
+(defun leaner-ts--info-fold-headings (keys)
+  "Hide the bodies of the headings whose keys are in KEYS."
   (save-excursion
-    (goto-char (point-min))
-    (let (entries)
-      (while (re-search-forward "^\\*+ \\(.*\\)$" nil t)
-        (push (cons (match-string-no-properties 1) (line-beginning-position)) entries))
-      (nreverse entries))))
+    (dolist (pos (leaner-ts--info-headings))
+      (when (member (leaner-ts--info-heading-key pos) keys)
+        (goto-char pos)
+        (outline-hide-subtree)))))
+
+(defun leaner-ts--info-index ()
+  "Return an Imenu index of the infoview headings."
+  (mapcar (lambda (pos)
+            (cons (buffer-substring-no-properties
+                   pos (save-excursion (goto-char pos) (line-end-position)))
+                  pos))
+          (leaner-ts--info-headings)))
+
+(defun leaner-ts--info-term-span ()
+  "Return the region of the innermost expression at point, or nil."
+  (when-let* ((path (get-text-property (point) 'leaner-ts-path))
+              (ref (car path)))
+    (let ((start (point)) (end (point)))
+      (while (and (> start (point-min))
+                  (memq ref (get-text-property (1- start) 'leaner-ts-path)))
+        (setq start (1- start)))
+      (while (and (< end (point-max))
+                  (memq ref (get-text-property end 'leaner-ts-path)))
+        (setq end (1+ end)))
+      (cons start end))))
+
+(defvar-local leaner-ts--info-highlight nil
+  "Overlay highlighting the expression at point.")
+
+(defun leaner-ts--info-highlight-term ()
+  "Highlight the innermost expression at point."
+  (if-let* ((span (leaner-ts--info-term-span)))
+      (progn
+        (unless (overlayp leaner-ts--info-highlight)
+          (setq leaner-ts--info-highlight (make-overlay 1 1))
+          (overlay-put leaner-ts--info-highlight 'face 'leaner-ts-infoview-term-highlight))
+        (move-overlay leaner-ts--info-highlight (car span) (cdr span)))
+    (when (overlayp leaner-ts--info-highlight) (delete-overlay leaner-ts--info-highlight))))
 
 (defvar-keymap leaner-ts-infoview-mode-map
   :doc "Keymap for the Lean infoview."
@@ -509,10 +721,14 @@ KEEP is passed to `leaner-ts--info-fetch'."
 
 (define-derived-mode leaner-ts-infoview-mode special-mode "Lean Info"
   "Display Lean goals, terms and diagnostics with interactive subexpressions."
-  (setq-local outline-regexp "\\*+ "
+  (setq-local outline-search-function #'leaner-ts--info-outline-search
+              outline-level #'leaner-ts--info-outline-level
+              outline-minor-mode-use-buttons t
+              outline-minor-mode-highlight nil
               imenu-create-index-function #'leaner-ts--info-index
               revert-buffer-function #'leaner-ts--info-revert)
   (outline-minor-mode 1)
+  (add-hook 'post-command-hook #'leaner-ts--info-highlight-term nil t)
   (visual-line-mode 1)
   (add-hook 'eldoc-documentation-functions #'leaner-ts--info-eldoc nil t)
   (eldoc-mode 1)
@@ -540,7 +756,7 @@ KEEP is passed to `leaner-ts--info-fetch'."
         (setq leaner-ts--info-timer
               (run-with-idle-timer leaner-ts-infoview-delay t #'leaner-ts--info-idle buffer)))
       (leaner-ts--info-refresh t))
-    (display-buffer buffer)
+    (display-buffer buffer leaner-ts-infoview-display-action)
     buffer))
 
 ;;;###autoload
@@ -571,21 +787,29 @@ When the buffer has no Lean server, call `leaner-ts-infoview-start-function'."
                        (with-current-buffer buffer (line-number-at-pos source)))))))
 
 (defun leaner-ts--info-eldoc (callback &rest _)
-  "Pass the hovered partial term's type and documentation to CALLBACK."
+  "Pass the partial term at point with its type and documentation to CALLBACK."
   (when-let* ((ref (get-text-property (point) 'leaner-ts-info))
               (session leaner-ts--info-session))
-    (let ((buffer (current-buffer)))
+    (let ((buffer (current-buffer))
+          (text (when-let* ((span (leaner-ts--info-term-span)))
+                  (buffer-substring-no-properties (car span) (cdr span)))))
       (leaner-ts--rpc-call
        session leaner-ts--info-position "Lean.Widget.InteractiveDiagnostics.infoToInteractive" ref
        (lambda (popup)
          (unwind-protect
              (when (and (buffer-live-p buffer)
                         (with-current-buffer buffer (eq session leaner-ts--info-session)))
-               (funcall callback
-                        (string-join
-                         (delq nil (list (when (plist-get popup :type)
-                                           (leaner-ts--tagged-text (plist-get popup :type)))
-                                         (plist-get popup :doc))) "\n\n")))
+               (let ((expr (if (plist-get popup :exprExplicit)
+                               (leaner-ts--tagged-text (plist-get popup :exprExplicit))
+                             text))
+                     (type (and (plist-get popup :type)
+                                (leaner-ts--tagged-text (plist-get popup :type)))))
+                 (funcall callback
+                          (string-join
+                           (delq nil (list (cond ((and expr type) (concat expr " : " type))
+                                                 (t (or type expr)))
+                                           (plist-get popup :doc)))
+                           "\n\n"))))
            (leaner-ts--rpc-release-value session popup)))
        (lambda (error)
          (leaner-ts--info-rpc-error buffer error)

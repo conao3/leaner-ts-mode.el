@@ -64,7 +64,8 @@
             '("Nat" (:p "4") t))
     (:equal (leaner-ts--rpc-refs '(:type (:tag [(:info (:__rpcref "5")) (:text "Nat")])))
             '((:__rpcref "5")))
-    (:eq (string-match-p "No goals" (leaner-ts--info-render nil nil [] 0)) 8)))
+    (:equal (substring-no-properties (leaner-ts--info-render nil nil [] 0)) "All messages (0)\n")
+    (:eq (string-match-p "No goals" (leaner-ts--info-render '(:goals []) nil [] 0)) 13)))
 
 (defconst leaner-ts-test--goal
   '(:userName "left" :type (:text "q")
@@ -91,15 +92,51 @@
 
 (cort-deftest leaner-ts-mode/infoview-display-options
   '((:eq (and (string-match-p "α : Type" (leaner-ts-test--render-goal))
-              (string-match-p "Goal 1 (left)" (leaner-ts-test--render-goal))
+              (string-match-p "^1 goal\ncase left$" (leaner-ts-test--render-goal))
               (string-match-p "n : Nat := 2" (leaner-ts-test--render-goal)) t) t)
     (:eq (string-match-p "α : Type" (leaner-ts-test--render-goal 'leaner-ts-infoview-hide-type-assumptions)) nil)
     (:eq (string-match-p "inst" (leaner-ts-test--render-goal 'leaner-ts-infoview-hide-instance-assumptions)) nil)
     (:eq (string-match-p "h✝" (leaner-ts-test--render-goal 'leaner-ts-infoview-hide-inaccessible-assumptions)) nil)
     (:eq (string-match-p ":= 2" (leaner-ts-test--render-goal 'leaner-ts-infoview-hide-let-values)) nil)
-    (:eq (string-match-p "(left)" (leaner-ts-test--render-goal 'leaner-ts-infoview-hide-goal-names)) nil)
+    (:eq (string-match-p "case left" (leaner-ts-test--render-goal 'leaner-ts-infoview-hide-goal-names)) nil)
     (:eq (< (string-match "⊢ q" (leaner-ts-test--render-goal 'leaner-ts-infoview-goal-first))
             (string-match "α : Type" (leaner-ts-test--render-goal 'leaner-ts-infoview-goal-first))) t)))
+
+(cort-deftest leaner-ts-mode/infoview-outline
+  '((:equal (with-temp-buffer
+              (leaner-ts-infoview-mode)
+              (let ((inhibit-read-only t))
+                (insert (leaner-ts-test--render-goal)))
+              (goto-char (point-max))
+              (list (progn (leaner-ts--info-outline-search nil nil t) (leaner-ts--info-heading-key (point)))
+                    (progn (leaner-ts--info-outline-search nil nil t) (leaner-ts--info-heading-key (point)))))
+            '("All messages" "Tactic state > case left"))
+    (:equal (with-temp-buffer
+              (leaner-ts-infoview-mode)
+              (let ((inhibit-read-only t))
+                (insert (leaner-ts--info-render
+                         nil nil [(:severity 1 :message (:text "boom")
+                                   :range (:start (:line 3 :character 2) :end (:line 3 :character 3)))] 6))
+                (setq leaner-ts--info-folded '("All messages" "All messages > Error line:4:3"))
+                (leaner-ts--info-fold-headings leaner-ts--info-folded))
+              (leaner-ts--info-folded-headings))
+            '("All messages" "All messages > Error line:4:3"))
+    (:equal (with-temp-buffer
+              (leaner-ts-infoview-mode)
+              (let ((inhibit-read-only t))
+                (insert (leaner-ts--info-render
+                         nil nil [(:severity 1 :message (:text "boom")
+                                   :range (:start (:line 3 :character 2) :end (:line 3 :character 3)))] 3))
+                (leaner-ts--info-fold-headings '("All messages"))
+                (setq leaner-ts--info-folded (leaner-ts--info-folded-headings))
+                (erase-buffer)
+                (insert (leaner-ts--info-render
+                         nil nil [(:severity 1 :message (:text "boom")
+                                   :range (:start (:line 3 :character 2) :end (:line 3 :character 3)))] 3))
+                (leaner-ts--info-fold-headings leaner-ts--info-folded))
+              (list leaner-ts--info-folded
+                    (outline-invisible-p (save-excursion (goto-char (point-min)) (search-forward "boom")))))
+            '(("All messages") nil))))
 
 (cort-deftest leaner-ts-mode/infoview-messages
   '((:equal (mapcar (lambda (line)
@@ -112,10 +149,10 @@
                       [(:severity 1 :message (:text "far") :range (:start (:line 9 :character 0) :end (:line 9 :character 1)))
                        (:severity 2 :message (:text "near") :range (:start (:line 1 :character 0) :end (:line 1 :character 1)))]
                       1)))
-           (and (string-match-p "All messages (1 errors, 1 warnings, 0 others)" text)
+           (and (string-match-p "All messages (2)" text)
                 (< (string-match "near" text (string-match "All messages" text))
                    (string-match "far" text (string-match "All messages" text)))
-                (string-match-p "\\*\\* Warning\nnear" (substring text 0 (string-match "All messages" text)))
+                (string-match-p "^Messages (1)\nWarning line:2:1\nnear" (substring text 0 (string-match "All messages" text)))
                 t)) t)))
 
 (cort-deftest leaner-ts-mode/infoview-try-this
@@ -171,8 +208,8 @@
 (cort-deftest leaner-ts-mode/infoview-state
   '((:equal (with-temp-buffer
               (leaner-ts-infoview-mode)
-              (let ((inhibit-read-only t)) (insert "* Goals\n** One\n*** h : True\n"))
-              (mapcar #'car (leaner-ts--info-index))) '("Goals" "One" "h : True"))
+              (let ((inhibit-read-only t)) (insert (leaner-ts-test--render-goal)))
+              (mapcar #'car (leaner-ts--info-index))) '("Tactic state" "case left" "All messages (0)"))
     (:eq (with-temp-buffer
            (leaner-ts-infoview-mode)
            (leaner-ts-infoview-freeze-mode 1)
