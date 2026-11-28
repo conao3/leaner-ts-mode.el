@@ -144,7 +144,7 @@
   "Search Loogle for QUERY, then select a declaration to insert."
   (interactive (list (read-string "Loogle query: " (thing-at-point 'symbol t))))
   (let ((marker (copy-marker (point) t))
-        (url-request-extra-headers '(("User-Agent" . "leaner-ts-mode/0.4.0"))))
+        (url-request-extra-headers '(("User-Agent" . "leaner-ts-mode/0.5.0"))))
     (url-retrieve
      (concat leaner-ts-loogle-url "?q=" (url-hexify-string query))
      (lambda (status)

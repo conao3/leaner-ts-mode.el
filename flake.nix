@@ -45,7 +45,7 @@
           };
           pkg = emacs.pkgs.trivialBuild {
             pname = "leaner-ts-mode";
-            version = "0.4.0";
+            version = "0.5.0";
             packageRequires = [ emacs.pkgs.posframe ];
             src = pkgs.lib.cleanSourceWith {
               src = ./.;
