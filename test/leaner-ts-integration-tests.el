@@ -64,6 +64,14 @@
     (when failure (error "Lean RPC %s failed: %S" method failure))
     response))
 
+(defun leaner-ts-test--has-face (face)
+  "Return non-nil when some text of the current buffer has FACE."
+  (let ((pos (point-min)) found)
+    (while (and (not found) (< pos (point-max)))
+      (when (memq face (ensure-list (get-text-property pos 'face))) (setq found t))
+      (setq pos (or (next-single-property-change pos 'face) (point-max))))
+    found))
+
 (defun leaner-ts-test--refresh (info)
   "Refresh INFO and wait until it displays a new RPC session."
   (with-current-buffer info
@@ -178,6 +186,20 @@
                "trace search")
               (push (and (string-match-p "result instInhabitedNat" (buffer-string)) t) checks))
             (push (leaner-ts-test--try-this source info) checks)
+            (goto-char (point-min)) (search-forward "exact Or.inl") (search-backward "exact")
+            (leaner-ts-test--refresh info)
+            (leaner-ts-test--await
+             (lambda () (with-current-buffer info (string-match-p "^selected \\[\\]" (buffer-string))))
+             "panel widget")
+            (push t checks)
+            (with-current-buffer info
+              (goto-char (point-min)) (search-forward "⊢ p ∨ q") (backward-char 3)
+              (leaner-ts-infoview-select)
+              (leaner-ts-test--await
+               (lambda () (with-current-buffer info
+                            (string-match-p "^selected \\[{.*\"target\":\"/" (buffer-string))))
+               "panel widget selection")
+              (push (leaner-ts-test--has-face 'leaner-ts-infoview-selected) checks))
             (goto-char (point-max))
             (insert "\nexample : True := by\n  exact missingIdentifier\n")
             (leaner-ts-lsp-position)
@@ -253,7 +275,7 @@
       (delete-file lsp-session-file))))
 
 (cort-deftest leaner-ts-mode/real-server
-  '((:eq (leaner-ts-test--integration) 17)))
+  '((:eq (leaner-ts-test--integration) 19)))
 
 (cort-deftest leaner-ts-mode/real-server-lsp-mode
   '((:eq (leaner-ts-test--lsp-mode-integration) 5)))

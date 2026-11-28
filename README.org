@@ -97,6 +97,17 @@ suggestion from =exact?=, =simp?= and similar tactics shows an =[apply]=
 button that replaces the tactic in the source. =▶= expands a trace, and =s=
 on a message searches its traces: Lean highlights the matches and expands the
 traces that contain them, and an empty search restores the message.
+
+Widgets appear as sections between the expected type and the messages. Emacs
+draws them without JavaScript: =#html= output and the components that
+ProofWidgets returns (edit links, interactive code and expressions, filtered
+lists, Markdown), SVG as images in graphical frames, and the widgets built
+with =mk_rpc_widget%=, whose Lean RPC method the infoview calls. Selection
+panels such as Mathlib's =conv?= and =rw??= take the subexpressions you
+select: =m= or =S-mouse-1= on a subexpression of a goal
+toggles its selection, =U= clears it, and moving in the source starts a new
+selection. A link such as =Generate conv= or a rewrite suggestion edits the
+source and selects the part to continue from.
 =TAB= moves between buttons.
 
 In the infoview, =g= refreshes, =f= freezes or resumes automatic updates,
@@ -166,6 +177,10 @@ These infoview options default to nil, except =leaner-ts-infoview-show-all-messa
 - =leaner-ts-infoview-hide-let-values=: hide the values of =let= assumptions.
 - =leaner-ts-infoview-hide-goal-names=: hide case names such as =case left=.
 - =leaner-ts-infoview-show-all-messages=: list every message of the file.
+
+=leaner-ts-infoview-widget-functions= and
+=leaner-ts-infoview-panel-widget-functions= map Lean widget module names to
+Emacs renderers for widgets that need their own drawing.
 =leaner-ts-loogle-url= selects the Loogle JSON endpoint.
 
 =leaner-ts-infoview-display-action= places a new infoview (default: a window

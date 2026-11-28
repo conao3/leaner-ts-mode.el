@@ -28,6 +28,7 @@
 (require 'imenu)
 (require 'outline)
 (require 'seq)
+(require 'xml)
 (require 'leaner-ts-mode)
 (require 'leaner-ts-lsp)
 
@@ -130,6 +131,12 @@ displayed by their alternative text.")
   "Timer refreshing this infoview after the server reported new results.")
 (defvar-local leaner-ts--info-fetch-start nil
   "Time at which the request in flight started, or nil when none is.")
+(defvar-local leaner-ts--info-selection nil
+  "Goal locations selected in this infoview, as Lean `GoalsLocation' plists.")
+
+(defvar-local leaner-ts--info-selection-position nil
+  "Source position for which `leaner-ts--info-selection' was made.")
+
 (defvar-local leaner-ts--info-folded nil
   "Keys of the headings whose bodies this infoview keeps hidden.")
 
@@ -140,6 +147,19 @@ displayed by their alternative text.")
 
 (defvar leaner-ts--render-path nil
   "References of the expressions around the rendered text, innermost first.")
+
+(defvar leaner-ts--render-location nil
+  "Goal and part (hypothesis type or target) of the text being rendered.
+The value is (MVARID KIND FVARID) with KIND `hypType' or `target'.")
+
+(defvar leaner-ts--render-subexpr nil
+  "Subexpression position of the innermost expression being rendered.")
+
+(defvar leaner-ts--render-selection nil
+  "Goal locations selected in the infoview being rendered.")
+
+(defvar leaner-ts--widget-methods (make-hash-table :test #'equal)
+  "RPC method names of widget modules, keyed by JavaScript hash.")
 
 (defvar leaner-ts--render-headings t
   "Non-nil when rendered goals become outline headings.")
@@ -177,6 +197,10 @@ displayed by their alternative text.")
   "Face for text matching a trace search in the Lean infoview."
   :group 'leaner-ts)
 
+(defface leaner-ts-infoview-selected '((t :inherit region))
+  "Face for subexpressions selected for widgets in the Lean infoview."
+  :group 'leaner-ts)
+
 (defface leaner-ts-infoview-term-highlight '((t :inherit highlight))
   "Face for the expression at point in the Lean infoview."
   :group 'leaner-ts)
@@ -201,9 +225,39 @@ displayed by their alternative text.")
 (defun leaner-ts--insert-text (text)
   "Insert TEXT with an expression button when a reference is available."
   (if (and leaner-ts--render-info (not (string-empty-p text)))
-      (insert-text-button text 'type 'leaner-ts-term 'leaner-ts-info leaner-ts--render-info
-                          'leaner-ts-path leaner-ts--render-path)
+      (let ((location (and leaner-ts--render-location leaner-ts--render-subexpr
+                           (append leaner-ts--render-location (list leaner-ts--render-subexpr))))
+            (start (point)))
+        (insert-text-button text 'type 'leaner-ts-term 'leaner-ts-info leaner-ts--render-info
+                            'leaner-ts-path leaner-ts--render-path
+                            'leaner-ts-location location)
+        (when (and location (seq-some (lambda (selected) (leaner-ts--location-within-p location selected))
+                                      leaner-ts--render-selection))
+          (add-face-text-property start (point) 'leaner-ts-infoview-selected)))
     (insert text)))
+
+(defun leaner-ts--goals-location (location)
+  "Return the Lean `GoalsLocation' for the rendered LOCATION.
+LOCATION is (MVARID KIND FVARID SUBEXPR-POS)."
+  (pcase-let ((`(,mvar ,kind ,fvar ,pos) location))
+    (list :mvarId mvar
+          :loc (if (eq kind 'hypType) (list :hypType (vector fvar pos)) (list :target pos)))))
+
+(defun leaner-ts--location-within-p (location selected)
+  "Return non-nil when the rendered LOCATION lies inside the SELECTED location."
+  (let* ((goals (leaner-ts--goals-location location))
+         (loc (plist-get goals :loc))
+         (other (plist-get selected :loc))
+         (pos (if (plist-member loc :target) (plist-get loc :target)
+                (seq-elt (plist-get loc :hypType) 1)))
+         (root (cond ((and (plist-member loc :target) (plist-member other :target))
+                      (plist-get other :target))
+                     ((and (plist-member loc :hypType) (plist-member other :hypType)
+                           (equal (seq-elt (plist-get loc :hypType) 0)
+                                  (seq-elt (plist-get other :hypType) 0)))
+                      (seq-elt (plist-get other :hypType) 1)))))
+    (and root (equal (plist-get goals :mvarId) (plist-get selected :mvarId))
+         (or (equal root "/") (equal root pos) (string-prefix-p (concat root "/") pos)))))
 
 (defun leaner-ts--insert-tagged (value)
   "Render Lean tagged VALUE, preserving partial-expression references."
@@ -230,7 +284,8 @@ displayed by their alternative text.")
        ((plist-member meta :trace) (leaner-ts--insert-trace (plist-get meta :trace)))
        ((plist-get meta :info)
         (let* ((leaner-ts--render-info (plist-get meta :info))
-               (leaner-ts--render-path (cons leaner-ts--render-info leaner-ts--render-path)))
+               (leaner-ts--render-path (cons leaner-ts--render-info leaner-ts--render-path))
+               (leaner-ts--render-subexpr (or (plist-get meta :subexprPos) leaner-ts--render-subexpr)))
           (leaner-ts--insert-tagged body)))
        (t (leaner-ts--insert-tagged body)))
       (when-let* ((diff (plist-get meta :diffStatus)))
@@ -295,6 +350,175 @@ HELP is shown when the mouse is over the button."
     (unless (and renderer (funcall renderer (plist-get instance :props) (plist-get embed :alt)))
       (leaner-ts--insert-tagged (plist-get embed :alt)))))
 
+(defvar leaner-ts-infoview-panel-widget-functions
+  '(("ProofWidgets.HtmlDisplayPanel" . leaner-ts--panel-html-display))
+  "Alist from Lean panel widget module names to Emacs renderers.
+Each renderer is called with the widget instance, the goals and the term
+goal, and inserts the widget at point.")
+
+(defface leaner-ts-infoview-code '((t :inherit fixed-pitch))
+  "Face for code in widgets of the Lean infoview."
+  :group 'leaner-ts)
+
+(defun leaner-ts--html-attribute (attrs name)
+  "Return the attribute NAME from the ProofWidgets ATTRS pairs."
+  (cadr (seq-find (lambda (pair) (equal (seq-elt pair 0) name)) attrs)))
+
+(defconst leaner-ts--svg-camel-attributes
+  '("viewBox" "preserveAspectRatio" "gradientUnits" "gradientTransform" "patternUnits"
+    "patternContentUnits" "patternTransform" "markerWidth" "markerHeight" "markerUnits"
+    "refX" "refY" "textLength" "lengthAdjust" "pathLength" "stdDeviation" "spreadMethod"
+    "clipPathUnits" "maskUnits" "maskContentUnits" "filterUnits" "primitiveUnits")
+  "SVG attribute names that keep their camel case.")
+
+(defun leaner-ts--html-attribute-name (name)
+  "Return the SVG or HTML attribute for the React property NAME."
+  (cond ((equal name "className") "class")
+        ((member name leaner-ts--svg-camel-attributes) name)
+        (t (let ((case-fold-search nil))
+             (replace-regexp-in-string "[A-Z]" (lambda (c) (concat "-" (downcase c))) name t t)))))
+
+(defun leaner-ts--html-attribute-value (value)
+  "Return the string form of the attribute VALUE."
+  (cond ((stringp value) value)
+        ((numberp value) (number-to-string value))
+        ((eq value t) "true")
+        ((memq value '(nil :json-false)) "false")
+        ((and (consp value) (keywordp (car value)))
+         (mapconcat (lambda (pair)
+                      (format "%s: %s;" (leaner-ts--html-attribute-name
+                                         (substring (symbol-name (car pair)) 1))
+                              (leaner-ts--html-attribute-value (cadr pair))))
+                    (seq-partition value 2) " "))
+        (t (format "%s" value))))
+
+(defun leaner-ts--html-xml (html)
+  "Return the ProofWidgets HTML tree as an XML string."
+  (cond
+   ((plist-member html :text) (xml-escape-string (plist-get html :text)))
+   ((plist-member html :element)
+    (let* ((element (plist-get html :element))
+           (tag (seq-elt element 0)))
+      (concat "<" tag
+              (mapconcat (lambda (pair)
+                           (format " %s=\"%s\"" (leaner-ts--html-attribute-name (seq-elt pair 0))
+                                   (xml-escape-string
+                                    (leaner-ts--html-attribute-value (seq-elt pair 1)))))
+                         (seq-elt element 1) "")
+              (if (and (string= tag "svg")
+                       (not (leaner-ts--html-attribute (seq-elt element 1) "xmlns")))
+                  " xmlns=\"http://www.w3.org/2000/svg\"" "")
+              ">"
+              (mapconcat #'leaner-ts--html-xml (seq-elt element 2) "")
+              "</" tag ">")))
+   (t "")))
+
+(defun leaner-ts--insert-svg (html)
+  "Insert the ProofWidgets SVG element HTML as an image, or a placeholder."
+  (if (and (display-images-p) (image-type-available-p 'svg))
+      (insert-image (create-image (leaner-ts--html-xml html) 'svg t :ascent 'center) "[SVG]")
+    (insert (propertize "[SVG]" 'face 'shadow))))
+
+(defun leaner-ts--html-block (body)
+  "Insert BODY on lines of its own, continuing a line that has only a bullet."
+  (unless (looking-back "^[ •]*" (line-beginning-position)) (insert "\n"))
+  (funcall body)
+  (unless (bolp) (insert "\n")))
+
+(defun leaner-ts--insert-html (html)
+  "Insert the ProofWidgets HTML tree."
+  (cond
+   ((plist-member html :text) (insert (plist-get html :text)))
+   ((plist-member html :element)
+    (let* ((element (plist-get html :element))
+           (tag (seq-elt element 0))
+           (attrs (seq-elt element 1))
+           (children (seq-elt element 2))
+           (start (point))
+           (inner (lambda () (seq-doseq (child children) (leaner-ts--insert-html child)))))
+      (pcase tag
+        ("svg" (leaner-ts--insert-svg html))
+        ("br" (insert "\n"))
+        ("hr" (leaner-ts--html-block (lambda () (insert (make-string 20 ?─)))))
+        ("li" (leaner-ts--html-block (lambda () (insert "• ") (funcall inner))))
+        ((or "p" "div" "ul" "ol" "pre" "details" "summary" "table" "tr"
+             "h1" "h2" "h3" "h4" "h5" "h6" "blockquote")
+         (leaner-ts--html-block inner)
+         (when (string-match-p "\\`h[1-6]\\'" tag)
+           (add-face-text-property start (point) 'bold)))
+        ("a"
+         (let ((href (leaner-ts--html-attribute attrs "href")))
+           (funcall inner)
+           (when (stringp href)
+             (make-text-button start (point) 'follow-link t 'help-echo href
+                               'action (lambda (_) (browse-url href))))))
+        (_ (funcall inner)
+           (pcase tag
+             ((or "b" "strong") (add-face-text-property start (point) 'bold))
+             ((or "i" "em") (add-face-text-property start (point) 'italic))
+             ("code" (add-face-text-property start (point) 'leaner-ts-infoview-code)))))))
+   ((plist-member html :component)
+    (let ((component (plist-get html :component)))
+      (leaner-ts--insert-component (seq-elt component 2) (seq-elt component 3))))
+   (t nil)))
+
+(defun leaner-ts--insert-component (props children)
+  "Insert a ProofWidgets component with PROPS and CHILDREN, known by its props."
+  (cond
+   ((plist-member props :edit) (leaner-ts--insert-edit-link props children))
+   ((plist-member props :html) (leaner-ts--insert-html (plist-get props :html)))
+   ((plist-member props :fmt) (leaner-ts--insert-tagged (plist-get props :fmt)))
+   ((plist-member props :expr)
+    (leaner-ts--insert-pending (list :method "ProofWidgets.ppExprTagged"
+                                     :params (list :expr (plist-get props :expr)))))
+   ((plist-member props :msg)
+    (leaner-ts--insert-pending (list :method "Lean.Widget.InteractiveDiagnostics.msgToInteractive"
+                                     :params (list :msg (plist-get props :msg) :indent 0))))
+   ((plist-member props :filtered)
+    (let ((start (point)))
+      (leaner-ts--insert-html (plist-get props :summary))
+      (add-face-text-property start (point) 'bold))
+    (unless (bolp) (insert "\n"))
+    (leaner-ts--insert-html (if (eq (plist-get props :initiallyFiltered) t)
+                                (plist-get props :filtered)
+                              (plist-get props :all))))
+   ((plist-member props :contents) (insert (format "%s" (plist-get props :contents))))
+   (t (seq-doseq (child children) (leaner-ts--insert-html child)))))
+
+(defun leaner-ts--insert-edit-link (props children)
+  "Insert a `MakeEditLink' with PROPS whose label is CHILDREN."
+  (let ((start (point)))
+    (seq-doseq (child children) (leaner-ts--insert-html child))
+    (when (= start (point)) (insert (or (plist-get props :title) "[edit]")))
+    (make-text-button start (point) 'follow-link t
+                      'leaner-ts-edit-link props
+                      'help-echo (or (plist-get props :title) "RET: apply this edit to the source")
+                      'action #'leaner-ts--info-apply-edit-link)))
+
+(defun leaner-ts--panel-html-display (widget _goals _term)
+  "Insert the HTML of the panel WIDGET."
+  (leaner-ts--insert-html (plist-get (plist-get widget :props) :html))
+  (unless (bolp) (insert "\n")))
+
+(defun leaner-ts--panel-widget-title (widget)
+  "Return the section title of the panel WIDGET."
+  (or (plist-get widget :name)
+      (car (last (split-string (plist-get widget :id) "\\.")))))
+
+(defun leaner-ts--insert-panel-widget (widget goals term)
+  "Insert the panel WIDGET as a section, given the GOALS and TERM at point."
+  (leaner-ts--info-section (leaner-ts--panel-widget-title widget))
+  (if-let* ((renderer (alist-get (plist-get widget :id) leaner-ts-infoview-panel-widget-functions
+                                 nil nil #'equal)))
+      (funcall renderer widget goals term)
+    (leaner-ts--insert-pending (list :panel widget :goals goals :term term)))
+  (unless (bolp) (insert "\n"))
+  (insert "\n"))
+
+(defun leaner-ts--insert-pending (spec)
+  "Insert a placeholder that `leaner-ts--info-load-pending' fills from SPEC."
+  (insert (propertize "Loading..." 'face 'shadow 'leaner-ts-pending spec)))
+
 (defun leaner-ts--hypothesis-names (hyp)
   "Return the names of HYP shown under the current display options."
   (let ((names (append (plist-get hyp :names) nil)))
@@ -314,13 +538,23 @@ HELP is shown when the mouse is over the button."
                                                     'leaner-ts-infoview-hypothesis)))
                          names " ")
               " : ")
-      (leaner-ts--insert-tagged (plist-get hyp :type))
+      (let ((leaner-ts--render-location
+             (and leaner-ts--render-location
+                  (list (car leaner-ts--render-location) 'hypType
+                        (seq-elt (plist-get hyp :fvarIds) 0)))))
+        (leaner-ts--insert-tagged (plist-get hyp :type)))
       (when-let* ((value (and (not leaner-ts-infoview-hide-let-values) (plist-get hyp :val))))
         (insert " := ") (leaner-ts--insert-tagged value))
       (insert "\n"))))
 
 (defun leaner-ts--insert-goal (goal &optional level)
   "Insert GOAL, with its case name as an outline heading at LEVEL."
+  (let ((leaner-ts--render-location (and (plist-get goal :mvarId)
+                                         (list (plist-get goal :mvarId) 'target nil))))
+    (leaner-ts--insert-goal-1 goal level)))
+
+(defun leaner-ts--insert-goal-1 (goal level)
+  "Insert GOAL with its case name as an outline heading at LEVEL."
   (when-let* ((name (and (not leaner-ts-infoview-hide-goal-names) (plist-get goal :userName))))
     (leaner-ts--insert-heading level (propertize "case" 'face 'leaner-ts-infoview-case) " " name))
   (let ((target (lambda ()
@@ -405,23 +639,24 @@ HELP is shown when the mouse is over the button."
     (leaner-ts--insert-tagged value)
     (put-text-property start (point) 'leaner-ts-message message)))
 
-(defun leaner-ts--info-render (goals term diagnostics line)
-  "Render GOALS, TERM and the file's DIAGNOSTICS for the cursor LINE.
+(defun leaner-ts--info-render (goals term diagnostics line &optional widgets)
+  "Render GOALS, TERM, WIDGETS and the file's DIAGNOSTICS for the cursor LINE.
 The display options of the current infoview apply."
   (let ((leaner-ts--render-source
          (and leaner-ts--info-source (marker-buffer leaner-ts--info-source)
-              (buffer-name (marker-buffer leaner-ts--info-source)))))
+              (buffer-name (marker-buffer leaner-ts--info-source))))
+        (leaner-ts--render-selection leaner-ts--info-selection))
     (cl-progv leaner-ts-infoview--display-options
         (mapcar #'symbol-value leaner-ts-infoview--display-options)
       (with-temp-buffer
-        (leaner-ts--info-render-1 goals term diagnostics line)))))
+        (leaner-ts--info-render-1 goals term diagnostics line widgets)))))
 
 (defun leaner-ts--info-section (title)
   "Insert the section heading TITLE."
   (leaner-ts--insert-heading 1 (propertize title 'face 'leaner-ts-infoview-section)))
 
-(defun leaner-ts--info-render-1 (goals term diagnostics line)
-  "Insert GOALS, TERM and DIAGNOSTICS for LINE and return the text."
+(defun leaner-ts--info-render-1 (goals term diagnostics line &optional widgets)
+  "Insert GOALS, TERM, WIDGETS and DIAGNOSTICS for LINE and return the text."
   (when goals
     (let ((list (plist-get goals :goals)))
       (leaner-ts--info-section "Tactic state")
@@ -439,6 +674,8 @@ The display options of the current infoview apply."
     (leaner-ts--info-section "Expected type")
     (leaner-ts--insert-goal term 2)
     (insert "\n"))
+  (seq-doseq (widget widgets)
+    (leaner-ts--insert-panel-widget widget goals term))
   (let ((here (seq-filter (lambda (diagnostic) (leaner-ts--diagnostic-on-line-p diagnostic line))
                           diagnostics)))
     (when here
@@ -474,7 +711,8 @@ The display options of the current infoview apply."
            (point-min) (point-max)
            '(button category action follow-link help-echo mouse-face face
                     leaner-ts-info leaner-ts-path leaner-ts-lazy leaner-ts-strict
-                    leaner-ts-edit leaner-ts-source leaner-ts-heading leaner-ts-message))
+                    leaner-ts-edit leaner-ts-source leaner-ts-heading leaner-ts-message
+                    leaner-ts-location leaner-ts-pending leaner-ts-edit-link))
           (let ((pos 0))
             (while (< pos (length text))
               (let ((next (next-property-change pos text (length text))))
@@ -510,6 +748,9 @@ The display options of the current infoview apply."
 With KEEP, leave the displayed view and its session in place when the
 new rendering has the same text as the last one."
   (let* ((serial (with-current-buffer buffer
+                   (unless (equal (plist-get position :position) leaner-ts--info-selection-position)
+                     (setq leaner-ts--info-selection nil
+                           leaner-ts--info-selection-position (plist-get position :position)))
                    (setq leaner-ts--info-fetch-start (float-time))
                    (cl-incf leaner-ts--info-serial)))
          (tick (buffer-chars-modified-tick source))
@@ -549,19 +790,29 @@ new rendering has the same text as the last one."
                             (list :lineRange (list :start line :end (1+ line))))
                           (lambda (diagnostics)
                             (if (not (funcall valid)) (leaner-ts--rpc-close session)
-                              (with-current-buffer buffer
-                                (setq header-line-format
-                                      (format "%s:%d:%d" (buffer-name source) (1+ line)
-                                              (1+ (plist-get (plist-get position :position)
-                                                             :character))))
-                                (let ((text (leaner-ts--info-render goals term diagnostics line)))
-                                  (if (and keep leaner-ts--info-session
-                                           (equal (substring-no-properties text) leaner-ts--info-rendered))
-                                      (progn (leaner-ts--rpc-close session)
-                                             (setq leaner-ts--info-pending nil))
-                                    (setq leaner-ts--info-rendered (substring-no-properties text))
-                                    (leaner-ts--info-install text session position))))
-                              (leaner-ts--info-fetch-finished buffer serial)))
+                              (cl-flet
+                                  ((show (widgets)
+                                     (if (not (funcall valid)) (leaner-ts--rpc-close session)
+                                       (with-current-buffer buffer
+                                         (setq header-line-format
+                                               (format "%s:%d:%d" (buffer-name source) (1+ line)
+                                                       (1+ (plist-get (plist-get position :position)
+                                                                      :character))))
+                                         (let ((text (leaner-ts--info-render
+                                                      goals term diagnostics line
+                                                      (plist-get widgets :widgets))))
+                                           (if (and keep leaner-ts--info-session
+                                                    (equal (substring-no-properties text)
+                                                           leaner-ts--info-rendered))
+                                               (progn (leaner-ts--rpc-close session)
+                                                      (setq leaner-ts--info-pending nil))
+                                             (setq leaner-ts--info-rendered (substring-no-properties text))
+                                             (leaner-ts--info-install text session position)
+                                             (leaner-ts--info-load-pending))))
+                                       (leaner-ts--info-fetch-finished buffer serial))))
+                                (leaner-ts--rpc-call
+                                 session position "Lean.Widget.getWidgets" (plist-get position :position)
+                                 #'show (lambda (_error) (show nil))))))
                           (lambda (error) (failed session error))))))
                    (lambda (error) (failed session error)))))
               (lambda (error) (failed session error))))))
@@ -737,6 +988,10 @@ recorded in `leaner-ts--info-folded'."
   "f" #'leaner-ts-infoview-freeze-mode
   "t" #'leaner-ts-infoview-toggle-option
   "s" #'leaner-ts-infoview-search-trace
+  "m" #'leaner-ts-infoview-select
+  "U" #'leaner-ts-infoview-clear-selection
+  "S-<down-mouse-1>" #'ignore
+  "S-<mouse-1>" #'leaner-ts-infoview-select-mouse
   "p" #'leaner-ts-infoview-pin
   "M-." #'leaner-ts--info-definition)
 
@@ -948,6 +1203,155 @@ An empty QUERY shows the message as Lean reported it."
            (leaner-ts--info-rpc-error buffer error)
            (set-marker start nil) (set-marker end nil)
            (message "Lean trace search: %s" (plist-get error :message))))))))
+
+(defun leaner-ts--widget-rpc-method (source)
+  "Return the RPC method a `mk_rpc_widget%' JavaScript SOURCE calls, or nil."
+  (let ((name
+         (if (string-match "=\"\\([^\"]+\\)\",[[:alnum:]_$]+='\\(?:true\\|false\\)'" source)
+             (match-string 1 source)
+           (let ((pos 0) found)
+             (while (and (not found)
+                         (string-match "\"\\([[:alpha:]_][^\" \n]*\\.[^\" \n]+\\)\"" source pos))
+               (let ((candidate (match-string 1 source)))
+                 (setq pos (match-end 0))
+                 (unless (or (string-prefix-p "react" candidate) (string-prefix-p "@" candidate)
+                             (member candidate '("ProofWidgets.checkRequest" "ProofWidgets.cancelRequest")))
+                   (setq found candidate))))
+             found))))
+    (and name (string-remove-suffix "._cancellable" name))))
+
+(defun leaner-ts--info-panel-params (spec position selection)
+  "Return the props passed to the panel widget in SPEC at POSITION with SELECTION."
+  (let* ((widget (plist-get spec :panel))
+         (goals (plist-get spec :goals))
+         (term (plist-get spec :term)))
+    (append (list :pos (append (plist-get position :position)
+                               (list :uri (plist-get (plist-get position :textDocument) :uri)))
+                  :goals (or (plist-get goals :goals) [])
+                  :selectedLocations (vconcat selection))
+            (and term (list :termGoal term))
+            (plist-get widget :props))))
+
+(defun leaner-ts--info-fill-pending (marker end session render)
+  "Replace the placeholder from MARKER to END of SESSION by calling RENDER."
+  (when (and (buffer-live-p (marker-buffer marker))
+             (with-current-buffer (marker-buffer marker) (eq session leaner-ts--info-session)))
+    (with-current-buffer (marker-buffer marker)
+      (let ((inhibit-read-only t))
+        (save-excursion
+          (delete-region marker end)
+          (goto-char marker)
+          (let ((leaner-ts--render-headings nil)) (funcall render))))
+      (leaner-ts--info-load-pending)))
+  (set-marker marker nil) (set-marker end nil))
+
+(defun leaner-ts--info-load-pending ()
+  "Fetch the contents of the widget placeholders in this infoview."
+  (let ((session leaner-ts--info-session)
+        (position leaner-ts--info-position)
+        (selection leaner-ts--info-selection)
+        (pos (point-min)))
+    (while (setq pos (text-property-not-all pos (point-max) 'leaner-ts-pending nil))
+      (let* ((spec (get-text-property pos 'leaner-ts-pending))
+             (end (or (next-single-property-change pos 'leaner-ts-pending) (point-max)))
+             (start-marker (copy-marker pos))
+             (end-marker (copy-marker end t))
+             (failed (lambda (error)
+                       (leaner-ts--info-fill-pending
+                        start-marker end-marker session
+                        (lambda () (insert (propertize (format "%s" (plist-get error :message))
+                                                       'face 'error)))))))
+        (with-silent-modifications (put-text-property pos end 'leaner-ts-pending nil))
+        (setq pos end)
+        (if-let* ((method (plist-get spec :method)))
+            (leaner-ts--rpc-call
+             session position method (plist-get spec :params)
+             (lambda (value)
+               (leaner-ts--info-fill-pending start-marker end-marker session
+                                             (lambda () (leaner-ts--insert-tagged value))))
+             failed)
+          (let* ((widget (plist-get spec :panel))
+                 (hash (plist-get widget :javascriptHash))
+                 (call (lambda (method)
+                         (if (not method)
+                             (leaner-ts--info-fill-pending
+                              start-marker end-marker session
+                              (lambda ()
+                                (insert (propertize (format "%s needs JavaScript to display.\n"
+                                                            (plist-get widget :id))
+                                                    'face 'shadow))))
+                           (leaner-ts--rpc-call
+                            session position method
+                            (leaner-ts--info-panel-params spec position selection)
+                            (lambda (html)
+                              (leaner-ts--info-fill-pending start-marker end-marker session
+                                                            (lambda () (leaner-ts--insert-html html))))
+                            failed)))))
+            (if (gethash hash leaner-ts--widget-methods)
+                (funcall call (gethash hash leaner-ts--widget-methods))
+              (leaner-ts--rpc-call
+               session position "Lean.Widget.getWidgetSource"
+               (list :hash hash :pos (plist-get position :position))
+               (lambda (source)
+                 (let ((method (leaner-ts--widget-rpc-method (or (plist-get source :sourcetext) ""))))
+                   (puthash hash method leaner-ts--widget-methods)
+                   (funcall call method)))
+               failed))))))))
+
+(defun leaner-ts--info-apply-text-edits (edits)
+  "Apply the LSP text EDITS to the source buffer of this infoview."
+  (let ((source (and leaner-ts--info-source (marker-buffer leaner-ts--info-source))))
+    (unless source (user-error "The Lean source buffer has been closed"))
+    (with-current-buffer source
+      (let ((regions (mapcar (lambda (edit)
+                               (let ((range (plist-get edit :range)))
+                                 (list (leaner-ts-lsp-position-to-point (plist-get range :start))
+                                       (leaner-ts-lsp-position-to-point (plist-get range :end))
+                                       (plist-get edit :newText))))
+                             edits)))
+        (dolist (region (sort regions (lambda (a b) (> (car a) (car b)))))
+          (save-excursion
+            (delete-region (nth 0 region) (nth 1 region))
+            (goto-char (nth 0 region))
+            (insert (nth 2 region))))))
+    source))
+
+(defun leaner-ts--info-apply-edit-link (button)
+  "Apply the edit of the `MakeEditLink' BUTTON and select its new range."
+  (let* ((props (button-get button 'leaner-ts-edit-link))
+         (source (leaner-ts--info-apply-text-edits
+                  (append (plist-get (plist-get props :edit) :edits) nil)))
+         (selection (plist-get props :newSelection))
+         (window (get-buffer-window source)))
+    (if window (select-window window) (pop-to-buffer source))
+    (when selection
+      (goto-char (leaner-ts-lsp-position-to-point (plist-get selection :start)))
+      (let ((end (leaner-ts-lsp-position-to-point (plist-get selection :end))))
+        (unless (= end (point)) (push-mark end t t))))))
+
+(defun leaner-ts-infoview-select ()
+  "Toggle the selection of the subexpression at point for panel widgets."
+  (interactive)
+  (let ((location (get-text-property (point) 'leaner-ts-location)))
+    (unless location (user-error "Move point to a subexpression of a goal"))
+    (let ((goals (leaner-ts--goals-location location)))
+      (setq leaner-ts--info-selection
+            (if (member goals leaner-ts--info-selection)
+                (remove goals leaner-ts--info-selection)
+              (append leaner-ts--info-selection (list goals))))
+      (leaner-ts--info-refresh t))))
+
+(defun leaner-ts-infoview-select-mouse (event)
+  "Toggle the selection of the subexpression clicked in EVENT."
+  (interactive "e")
+  (mouse-set-point event)
+  (leaner-ts-infoview-select))
+
+(defun leaner-ts-infoview-clear-selection ()
+  "Clear the subexpressions selected for panel widgets."
+  (interactive)
+  (setq leaner-ts--info-selection nil)
+  (leaner-ts--info-refresh t))
 
 (defun leaner-ts--info-apply-edit (button)
   "Apply the source edit carried by BUTTON."

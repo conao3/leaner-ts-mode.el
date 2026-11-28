@@ -156,6 +156,78 @@
                   (list collapsed (buffer-string)))))
             '("[C] root ▶\n" "[C] root\n  [D] child\n"))))
 
+(defconst leaner-ts-test--html-panel
+  '(:id "ProofWidgets.HtmlDisplayPanel" :javascriptHash "1"
+    :props (:html (:element ["b" [] [(:text "Hello ") (:element ["i" [] [(:text "widgets")]])]])))
+  "A panel widget in the shape `#html' produces.")
+
+(defconst leaner-ts-test--svg
+  '(:element ["svg" [["width" "120"] ["height" "60"]]
+              [(:element ["circle" [["cx" "30"] ["cy" "30"] ["r" "20"] ["fill" "red"]] []])
+               (:element ["text" [["x" "1"]] [(:text "a<b")]])]])
+  "An SVG tree in the shape ProofWidgets sends.")
+
+(cort-deftest leaner-ts-mode/infoview-widgets
+  '((:equal (substring-no-properties
+             (leaner-ts--info-render nil nil [] 0 (vector leaner-ts-test--html-panel)))
+            "HtmlDisplayPanel\nHello widgets\n\nAll messages (0)\n")
+    (:equal (with-temp-buffer
+              (leaner-ts--insert-html '(:element ["b" [] [(:text "Hello")]]))
+              (get-text-property 1 'face))
+            'bold)
+    (:equal (leaner-ts--html-xml leaner-ts-test--svg)
+            "<svg width=\"120\" height=\"60\" xmlns=\"http://www.w3.org/2000/svg\"><circle cx=\"30\" cy=\"30\" r=\"20\" fill=\"red\"></circle><text x=\"1\">a&lt;b</text></svg>")
+    (:equal (with-temp-buffer
+              (leaner-ts--insert-html '(:element ["ul" [] [(:element ["li" [] [(:text "one")]])
+                                                         (:element ["li" [] [(:text "two")]])]]))
+              (buffer-string))
+            "• one\n• two\n")
+    (:equal (substring-no-properties
+             (leaner-ts--info-render nil nil [] 0 (vector '(:id "Some.Widget" :javascriptHash "2" :props nil))))
+            "Widget\nLoading...\n\nAll messages (0)\n")
+    (:equal (leaner-ts--widget-rpc-method
+             "import*as e from\"react\";const m=\"Mathlib.Tactic.Conv.SelectionPanel.rpc\",g='false';")
+            "Mathlib.Tactic.Conv.SelectionPanel.rpc")
+    (:equal (leaner-ts--widget-rpc-method "const m=\"Foo.rpc._cancellable\",g='true';")
+            "Foo.rpc")
+    (:equal (leaner-ts--widget-rpc-method "import \"react\"; call(\"ProofWidgets.checkRequest\", \"Foo.bar\")")
+            "Foo.bar")
+    (:equal (leaner-ts--html-xml '(:element ["line" [["strokeWidth" 4] ["className" "a"] ["viewBox" "0 0 1 1"]
+                                                     ["style" (:fontSize "12px")]] []]))
+            "<line stroke-width=\"4\" class=\"a\" viewBox=\"0 0 1 1\" style=\"font-size: 12px;\"></line>")))
+
+(cort-deftest leaner-ts-mode/infoview-selection
+  '((:equal (leaner-ts--goals-location '("_uniq.1" target nil "/0/1"))
+            '(:mvarId "_uniq.1" :loc (:target "/0/1")))
+    (:equal (leaner-ts--goals-location '("_uniq.1" hypType "_uniq.2" "/1"))
+            '(:mvarId "_uniq.1" :loc (:hypType ["_uniq.2" "/1"])))
+    (:equal (mapcar (lambda (location)
+                      (leaner-ts--location-within-p location '(:mvarId "_uniq.1" :loc (:target "/0"))))
+                    '(("_uniq.1" target nil "/0") ("_uniq.1" target nil "/0/1") ("_uniq.1" target nil "/01")
+                      ("_uniq.1" target nil "/1") ("_uniq.2" target nil "/0") ("_uniq.1" hypType "_uniq.3" "/0")))
+            '(t t nil nil nil nil))
+    (:equal (let ((source (generate-new-buffer " *lean source*")))
+              (unwind-protect
+                  (progn
+                    (with-current-buffer source (insert "by\n  conv?\n"))
+                    (with-temp-buffer
+                      (leaner-ts-infoview-mode)
+                      (setq leaner-ts--info-source (with-current-buffer source (point-min-marker)))
+                      (let ((inhibit-read-only t))
+                        (leaner-ts--insert-html
+                         '(:component ["1" "default"
+                                       (:edit (:textDocument (:uri "file:///x.lean" :version 1)
+                                               :edits [(:range (:start (:line 1 :character 2) :end (:line 1 :character 7))
+                                                        :newText "skip")])
+                                        :newSelection (:start (:line 1 :character 2) :end (:line 1 :character 6)))
+                                       [(:text "Generate")]])))
+                      (save-window-excursion
+                        (leaner-ts--info-apply-edit-link (button-at (point-min)))
+                        (list (with-current-buffer source (buffer-string))
+                              (buffer-substring-no-properties (point) (mark))))))
+                (kill-buffer source)))
+            '("by\n  skip\n" "skip"))))
+
 (cort-deftest leaner-ts-mode/infoview-messages
   '((:equal (mapcar (lambda (line)
                       (leaner-ts--diagnostic-on-line-p

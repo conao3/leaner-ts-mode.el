@@ -21,3 +21,21 @@ set_option trace.Meta.synthInstance true in
 
 theorem try_this : 2 + 2 = 4 := by
   exact?
+
+section PanelDemo
+open Lean Server
+
+@[server_rpc_method]
+def Integration.echoSelection (props : Json) : RequestM (RequestTask Json) :=
+  return .pure (Json.mkObj [("text", Json.str s!"selected {(props.getObjValD "selectedLocations").compress}")])
+
+@[widget_module]
+def Integration.echoPanel : Widget.Module where
+  javascript := "const m=\"Integration.echoSelection\",g='false';export default function(){return null}"
+
+show_panel_widgets [local Integration.echoPanel]
+
+theorem panel_demo (p q : Prop) (hp : p) : p ∨ q := by
+  exact Or.inl hp
+
+end PanelDemo
