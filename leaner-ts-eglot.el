@@ -34,15 +34,15 @@
              '((leaner-ts-mode :language-id "lean4") . (leaner-ts-eglot-server "lake" "serve")))
 
 (cl-defmethod eglot-client-capabilities ((_server leaner-ts-eglot-server))
-  "Advertise Lean refresh support for the server."
+  "Advertise Lean refresh support and Lean extensions for the server."
   (let* ((capabilities (copy-tree (cl-call-next-method)))
          (workspace (plist-get capabilities :workspace)))
     (plist-put capabilities :workspace (plist-put workspace :inlayHint '(:refreshSupport t)))
-    capabilities))
+    (plist-put capabilities :lean leaner-ts-lsp-client-capabilities)))
 
 (cl-defmethod eglot-initialization-options ((_server leaner-ts-eglot-server))
   "Enable interactive diagnostic data for the Lean server."
-  '(:hasWidgets t))
+  leaner-ts-lsp-initialization-options)
 
 (cl-defmethod eglot-handle-request
   ((server leaner-ts-eglot-server) (_method (eql workspace/inlayHint/refresh)))
@@ -56,28 +56,37 @@
   nil)
 
 (cl-defmethod eglot-handle-notification
-  ((_server leaner-ts-eglot-server) (_method (eql $/lean/fileProgress))
+  ((server leaner-ts-eglot-server) (_method (eql $/lean/fileProgress))
    &key textDocument processing &allow-other-keys)
-  "Display processing progress for TEXTDOCUMENT using PROCESSING ranges."
-  (when-let* ((uri (plist-get textDocument :uri))
-              (buffer (find-buffer-visiting (eglot-uri-to-path uri))))
-    (with-current-buffer buffer
-      (setq leaner-ts--processing (length processing))
-      (force-mode-line-update))))
+  "Display SERVER's processing progress for TEXTDOCUMENT using PROCESSING ranges."
+  (leaner-ts-lsp-file-progress
+   (leaner-ts-lsp-uri-buffer server (plist-get textDocument :uri)) processing))
 
-(cl-defmethod leaner-ts-lsp-current ()
-  "Return the current Eglot connection for Lean."
+(cl-defmethod eglot-handle-notification :after
+  ((server leaner-ts-eglot-server) (_method (eql textDocument/publishDiagnostics))
+   &key uri &allow-other-keys)
+  "Announce new diagnostics for URI from SERVER."
+  (leaner-ts-lsp-diagnostics-changed (leaner-ts-lsp-uri-buffer server uri)))
+
+(defun leaner-ts-eglot--connection ()
+  "Return the running Lean Eglot server of the current buffer, or nil."
   (let ((server (eglot-current-server)))
-    (unless (and server (object-of-class-p server 'leaner-ts-eglot-server)
-                 (jsonrpc-running-p server))
-      (user-error "Start the Lean server with M-x leaner-ts-eglot-ensure"))
-    server))
+    (and server (object-of-class-p server 'leaner-ts-eglot-server) server)))
 
-(cl-defmethod leaner-ts-lsp-position ()
-  "Flush the document and return its current Eglot position."
-  (leaner-ts-lsp-current)
+(add-hook 'leaner-ts-lsp-connection-functions #'leaner-ts-eglot--connection)
+
+(cl-defmethod leaner-ts-lsp-live-p ((connection leaner-ts-eglot-server))
+  "Return non-nil when CONNECTION is running."
+  (jsonrpc-running-p connection))
+
+(cl-defmethod leaner-ts-lsp-document ((_connection leaner-ts-eglot-server))
+  "Flush pending edits to Eglot and return the current document URI."
   (eglot--signal-textDocument/didChange)
-  (eglot--TextDocumentPositionParams))
+  (plist-get (eglot--TextDocumentIdentifier) :uri))
+
+(cl-defmethod leaner-ts-lsp-uri-to-path ((_connection leaner-ts-eglot-server) uri)
+  "Return the file name for URI."
+  (eglot-uri-to-path uri))
 
 (cl-defmethod leaner-ts-lsp-request
   ((connection leaner-ts-eglot-server) method params &optional timeout)
@@ -93,20 +102,6 @@
 (cl-defmethod leaner-ts-lsp-notify ((connection leaner-ts-eglot-server) method params)
   "Send METHOD and PARAMS as a notification to CONNECTION."
   (jsonrpc-notify connection method params))
-
-(cl-defmethod leaner-ts-lsp-visit-location ((connection leaner-ts-eglot-server) location)
-  "Visit LOCATION from CONNECTION in its negotiated position encoding."
-  (let ((uri (or (plist-get location :targetUri) (plist-get location :uri)))
-        (range (or (plist-get location :targetSelectionRange) (plist-get location :range)))
-        (encoding (plist-get (eglot--capabilities connection) :positionEncoding)))
-    (xref-push-marker-stack)
-    (find-file (eglot-uri-to-path uri))
-    (let ((eglot-move-to-linepos-function
-           (pcase encoding
-             ("utf-8" #'eglot-move-to-utf-8-linepos)
-             ("utf-32" #'eglot-move-to-utf-32-linepos)
-             (_ #'eglot-move-to-utf-16-linepos))))
-      (goto-char (eglot--lsp-position-to-point (plist-get range :start))))))
 
 ;;;###autoload
 (defun leaner-ts-eglot-ensure ()

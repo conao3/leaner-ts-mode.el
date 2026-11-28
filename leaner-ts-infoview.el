@@ -28,6 +28,7 @@
 (require 'eldoc)
 (require 'imenu)
 (require 'outline)
+(require 'seq)
 (require 'leaner-ts-mode)
 (require 'leaner-ts-lsp)
 
@@ -35,6 +36,67 @@
   "Idle seconds before refreshing the Lean infoview."
   :type 'number
   :group 'leaner-ts)
+
+(defcustom leaner-ts-infoview-start-function #'leaner-ts-eglot-ensure
+  "Command starting the Lean server when the infoview finds no connection."
+  :type '(choice (function-item leaner-ts-eglot-ensure)
+                 (function-item leaner-ts-lsp-mode-ensure)
+                 function)
+  :group 'leaner-ts)
+
+(defcustom leaner-ts-infoview-goal-first nil
+  "Non-nil means display each goal before its assumptions."
+  :type 'boolean
+  :group 'leaner-ts)
+
+(defcustom leaner-ts-infoview-hide-type-assumptions nil
+  "Non-nil means hide assumptions that are types."
+  :type 'boolean
+  :group 'leaner-ts)
+
+(defcustom leaner-ts-infoview-hide-instance-assumptions nil
+  "Non-nil means hide type class instance assumptions."
+  :type 'boolean
+  :group 'leaner-ts)
+
+(defcustom leaner-ts-infoview-hide-inaccessible-assumptions nil
+  "Non-nil means hide assumptions whose names are inaccessible."
+  :type 'boolean
+  :group 'leaner-ts)
+
+(defcustom leaner-ts-infoview-hide-let-values nil
+  "Non-nil means hide the values of `let' assumptions."
+  :type 'boolean
+  :group 'leaner-ts)
+
+(defcustom leaner-ts-infoview-hide-goal-names nil
+  "Non-nil means hide the case names of goals."
+  :type 'boolean
+  :group 'leaner-ts)
+
+(defcustom leaner-ts-infoview-show-all-messages t
+  "Non-nil means list every message of the file below the cursor's messages."
+  :type 'boolean
+  :group 'leaner-ts)
+
+(defconst leaner-ts-infoview--display-options
+  '(leaner-ts-infoview-goal-first
+    leaner-ts-infoview-hide-type-assumptions
+    leaner-ts-infoview-hide-instance-assumptions
+    leaner-ts-infoview-hide-inaccessible-assumptions
+    leaner-ts-infoview-hide-let-values
+    leaner-ts-infoview-hide-goal-names
+    leaner-ts-infoview-show-all-messages)
+  "Options that `leaner-ts-infoview-toggle-option' toggles per infoview.")
+
+(defvar leaner-ts-infoview-widget-functions
+  '(("Lean.Meta.Hint.textInsertionWidget" . leaner-ts--widget-text-insertion)
+    ("Lean.Meta.Hint.tryThisDiffWidget" . leaner-ts--widget-suggestion)
+    ("Lean.Meta.Tactic.TryThis.tryThisWidget" . leaner-ts--widget-suggestions))
+  "Alist from Lean widget module names to Emacs renderers.
+Each renderer is called with the widget props and its alternative text,
+inserts the widget at point, and returns non-nil.  Other widgets are
+displayed by their alternative text.")
 
 (defvar-local leaner-ts--info-source nil
   "Marker identifying the source location for this infoview.")
@@ -52,6 +114,12 @@
   "Generation number for rejecting stale asynchronous responses.")
 (defvar-local leaner-ts--info-timer nil
   "Idle timer for this infoview.")
+(defvar-local leaner-ts--info-update-timer nil
+  "Timer refreshing this infoview after the server reported new results.")
+(defvar-local leaner-ts--info-fetch-start nil
+  "Time at which the request in flight started, or nil when none is.")
+(defvar-local leaner-ts--info-rendered nil
+  "Text of the last rendering from the server, before local expansions.")
 (defvar leaner-ts--render-info nil
   "Dynamically bound reference for the innermost rendered expression.")
 
@@ -93,8 +161,7 @@
       (cond
        ((plist-member meta :expr) (leaner-ts--insert-tagged (plist-get meta :expr)))
        ((plist-member meta :goal) (leaner-ts--insert-goal (plist-get meta :goal) "Goal" 3))
-       ((plist-member meta :widget)
-        (leaner-ts--insert-tagged (plist-get (plist-get meta :widget) :alt)))
+       ((plist-member meta :widget) (leaner-ts--insert-widget (plist-get meta :widget)))
        ((plist-member meta :trace) (leaner-ts--insert-trace (plist-get meta :trace)))
        (t (let ((leaner-ts--render-info (or (plist-get meta :info) leaner-ts--render-info)))
             (leaner-ts--insert-tagged body))))
@@ -105,22 +172,87 @@
                                   ((or "wasDeleted" "willDelete") 'diff-removed)
                                   (_ 'font-lock-warning-face)) t))))))
 
+(define-button-type 'leaner-ts-edit
+  'follow-link t
+  'help-echo "RET: apply this suggestion to the source"
+  'action #'leaner-ts--info-apply-edit)
+
+(defun leaner-ts--insert-edit (label range text &optional help)
+  "Insert LABEL as a button replacing RANGE of the source with TEXT.
+HELP is shown when the mouse is over the button."
+  (insert-text-button label 'type 'leaner-ts-edit
+                      'leaner-ts-edit (list :range range :text text)
+                      'help-echo (or help (format "RET: replace with %s" text))))
+
+(defun leaner-ts--widget-text-insertion (props alt)
+  "Insert a `textInsertionWidget' with PROPS and alternative text ALT."
+  (let* ((accept (plist-get props :acceptSuggestionProps))
+         (label (pcase (plist-get accept :kind)
+                  ("text" (plist-get accept :linkText))
+                  (_ (let ((text (leaner-ts--tagged-text alt)))
+                       (if (string-empty-p text) "[apply]" text))))))
+    (leaner-ts--insert-edit label (plist-get props :range) (plist-get props :suggestion)
+                            (plist-get accept :hoverText))
+    t))
+
+(defun leaner-ts--widget-suggestion (props alt)
+  "Insert a single suggestion widget with PROPS and alternative text ALT."
+  (let ((text (leaner-ts--tagged-text alt)))
+    (leaner-ts--insert-edit (if (string-empty-p text) (plist-get props :suggestion) text)
+                            (plist-get props :range) (plist-get props :suggestion))
+    t))
+
+(defun leaner-ts--widget-suggestions (props _alt)
+  "Insert every suggestion of a legacy Try this widget with PROPS."
+  (cl-loop for suggestion across (plist-get props :suggestions) for index from 0
+           do (when (> index 0) (insert "\n"))
+           (when-let* ((pre (plist-get suggestion :preInfo))) (insert pre))
+           (leaner-ts--insert-edit (plist-get suggestion :suggestion) (plist-get props :range)
+                                   (plist-get suggestion :suggestion))
+           (when-let* ((post (plist-get suggestion :postInfo))) (insert post)))
+  t)
+
+(defun leaner-ts--insert-widget (embed)
+  "Insert the widget EMBED, falling back to its alternative text."
+  (let* ((instance (plist-get embed :wi))
+         (renderer (alist-get (plist-get instance :id) leaner-ts-infoview-widget-functions
+                              nil nil #'equal)))
+    (unless (and renderer (funcall renderer (plist-get instance :props) (plist-get embed :alt)))
+      (leaner-ts--insert-tagged (plist-get embed :alt)))))
+
+(defun leaner-ts--hypothesis-names (hyp)
+  "Return the names of HYP shown under the current display options."
+  (let ((names (append (plist-get hyp :names) nil)))
+    (if leaner-ts-infoview-hide-inaccessible-assumptions
+        (seq-remove (lambda (name) (string-search "✝" name)) names)
+      names)))
+
+(defun leaner-ts--insert-hypothesis (hyp level)
+  "Insert HYP as an outline entry at LEVEL unless display options hide it."
+  (let ((names (leaner-ts--hypothesis-names hyp)))
+    (unless (or (null names)
+                (and leaner-ts-infoview-hide-type-assumptions (eq (plist-get hyp :isType) t))
+                (and leaner-ts-infoview-hide-instance-assumptions (eq (plist-get hyp :isInstance) t)))
+      (insert (make-string level ?*) " " (string-join names " ") " : ")
+      (leaner-ts--insert-tagged (plist-get hyp :type))
+      (when-let* ((value (and (not leaner-ts-infoview-hide-let-values) (plist-get hyp :val))))
+        (insert " := ") (leaner-ts--insert-tagged value))
+      (insert "\n"))))
+
 (defun leaner-ts--insert-goal (goal title level)
   "Insert GOAL under TITLE as an outline heading at LEVEL."
   (insert (make-string level ?*) " " title)
-  (when-let* ((name (plist-get goal :userName))) (insert " (" name ")"))
+  (when-let* ((name (and (not leaner-ts-infoview-hide-goal-names) (plist-get goal :userName))))
+    (insert " (" name ")"))
   (insert "\n")
-  (mapc (lambda (hyp)
-          (insert (make-string (1+ level) ?*) " "
-                  (mapconcat #'identity (plist-get hyp :names) " ") " : ")
-          (leaner-ts--insert-tagged (plist-get hyp :type))
-          (when-let* ((value (plist-get hyp :val)))
-            (insert " := ") (leaner-ts--insert-tagged value))
-          (insert "\n"))
-        (plist-get goal :hyps))
-  (insert (make-string (1+ level) ?*) " " (or (plist-get goal :goalPrefix) "⊢ "))
-  (leaner-ts--insert-tagged (plist-get goal :type))
-  (insert "\n\n"))
+  (let ((target (lambda ()
+                  (insert (make-string (1+ level) ?*) " " (or (plist-get goal :goalPrefix) "⊢ "))
+                  (leaner-ts--insert-tagged (plist-get goal :type))
+                  (insert "\n"))))
+    (when leaner-ts-infoview-goal-first (funcall target))
+    (mapc (lambda (hyp) (leaner-ts--insert-hypothesis hyp (1+ level))) (plist-get goal :hyps))
+    (unless leaner-ts-infoview-goal-first (funcall target)))
+  (insert "\n"))
 
 (defun leaner-ts--insert-trace (trace)
   "Insert a TRACE node with strict or lazy children."
@@ -137,26 +269,76 @@
                           'action #'leaner-ts--info-expand-trace)
       (insert "\n")))))
 
-(defun leaner-ts--info-render (goals term diagnostics)
-  "Render GOALS, TERM and DIAGNOSTICS to a propertized string."
-  (with-temp-buffer
-    (insert "* Goals\n")
-    (if (length> (plist-get goals :goals) 0)
-        (cl-loop for goal across (plist-get goals :goals) for index from 1
-                 do (leaner-ts--insert-goal goal (format "Goal %d" index) 2))
-      (insert "No goals at this position.\n\n"))
-    (when term
-      (insert "* Expected type\n")
-      (leaner-ts--insert-goal term "Term" 2))
-    (insert "* Messages\n")
-    (if (length> diagnostics 0)
-        (mapc (lambda (diagnostic)
-                (insert "** " (pcase (plist-get diagnostic :severity)
-                                (1 "Error") (2 "Warning") (_ "Message")) "\n")
-                (leaner-ts--insert-tagged (plist-get diagnostic :message))
-                (insert "\n\n")) diagnostics)
-      (insert "No messages on this line.\n"))
-    (buffer-string)))
+(defun leaner-ts--diagnostic-on-line-p (diagnostic line)
+  "Return non-nil when DIAGNOSTIC covers LINE, as the Lean server decides."
+  (let* ((range (or (plist-get diagnostic :fullRange) (plist-get diagnostic :range)))
+         (start (plist-get (plist-get range :start) :line))
+         (end (plist-get range :end))
+         (stop (if (eql (plist-get end :character) 0)
+                   (plist-get end :line)
+                 (1+ (plist-get end :line)))))
+    (or (and (<= line start) (< start (1+ line)))
+        (and (<= start line) (< line stop)))))
+
+(defun leaner-ts--diagnostic-label (diagnostic)
+  "Return the severity label of DIAGNOSTIC."
+  (pcase (plist-get diagnostic :severity)
+    (1 "Error") (2 "Warning") (3 "Information") (_ "Message")))
+
+(defun leaner-ts--insert-diagnostic (diagnostic level &optional location)
+  "Insert DIAGNOSTIC at outline LEVEL, with a source LOCATION button if non-nil."
+  (insert (make-string level ?*) " " (leaner-ts--diagnostic-label diagnostic))
+  (when location
+    (let ((start (plist-get (plist-get diagnostic :range) :start)))
+      (insert " ")
+      (insert-text-button (format "line %d" (1+ (plist-get start :line)))
+                          'follow-link t 'leaner-ts-source start
+                          'help-echo "RET: go to this message in the source"
+                          'action #'leaner-ts--info-visit-source)))
+  (insert "\n")
+  (leaner-ts--insert-tagged (plist-get diagnostic :message))
+  (insert "\n\n"))
+
+(defun leaner-ts--info-render (goals term diagnostics line)
+  "Render GOALS, TERM and the file's DIAGNOSTICS for the cursor LINE.
+The display options of the current infoview apply."
+  (cl-progv leaner-ts-infoview--display-options
+      (mapcar #'symbol-value leaner-ts-infoview--display-options)
+    (with-temp-buffer
+      (leaner-ts--info-render-1 goals term diagnostics line))))
+
+(defun leaner-ts--info-render-1 (goals term diagnostics line)
+  "Insert GOALS, TERM and DIAGNOSTICS for LINE and return the text."
+  (insert "* Goals\n")
+  (if (length> (plist-get goals :goals) 0)
+      (cl-loop for goal across (plist-get goals :goals) for index from 1
+               do (leaner-ts--insert-goal goal (format "Goal %d" index) 2))
+    (insert "No goals at this position.\n\n"))
+  (when term
+    (insert "* Expected type\n")
+    (leaner-ts--insert-goal term "Term" 2))
+  (insert "* Messages\n")
+  (let ((here (seq-filter (lambda (diagnostic) (leaner-ts--diagnostic-on-line-p diagnostic line))
+                          diagnostics)))
+    (if here
+        (dolist (diagnostic here) (leaner-ts--insert-diagnostic diagnostic 2))
+      (insert "No messages on this line.\n\n")))
+  (when leaner-ts-infoview-show-all-messages
+    (let ((counts (mapcar (lambda (severity)
+                            (seq-count (lambda (diagnostic)
+                                         (eql (plist-get diagnostic :severity) severity))
+                                       diagnostics))
+                          '(1 2))))
+      (insert (format "* All messages (%d errors, %d warnings, %d others)\n"
+                      (nth 0 counts) (nth 1 counts)
+                      (- (length diagnostics) (nth 0 counts) (nth 1 counts))))
+      (dolist (diagnostic
+               (seq-sort-by (lambda (diagnostic)
+                              (abs (- line (plist-get (plist-get (plist-get diagnostic :range) :start)
+                                                      :line))))
+                            #'< (append diagnostics nil)))
+        (leaner-ts--insert-diagnostic diagnostic 2 t))))
+  (buffer-string))
 
 (defun leaner-ts--info-install (text session position)
   "Install rendered TEXT backed by SESSION and POSITION, retaining view state."
@@ -172,7 +354,8 @@
         (with-silent-modifications
           (remove-list-of-text-properties
            (point-min) (point-max)
-           '(button category action follow-link help-echo mouse-face face leaner-ts-info leaner-ts-lazy))
+           '(button category action follow-link help-echo mouse-face face
+                    leaner-ts-info leaner-ts-lazy leaner-ts-edit leaner-ts-source))
           (let ((pos 0))
             (while (< pos (length text))
               (let ((next (next-property-change pos text (length text))))
@@ -191,21 +374,34 @@
        (= tick (buffer-chars-modified-tick source))
        (with-current-buffer buffer (= serial leaner-ts--info-serial))))
 
-(defun leaner-ts--info-fetch (buffer source position key)
-  "Fetch the data for BUFFER at SOURCE's POSITION using request KEY."
-  (let* ((serial (with-current-buffer buffer (cl-incf leaner-ts--info-serial)))
+(defun leaner-ts--info-fetch-finished (buffer serial)
+  "Record in BUFFER that the request numbered SERIAL is no longer in flight."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when (= serial leaner-ts--info-serial) (setq leaner-ts--info-fetch-start nil)))))
+
+(defun leaner-ts--info-fetch (buffer source position key &optional keep)
+  "Fetch the data for BUFFER at SOURCE's POSITION using request KEY.
+With KEEP, leave the displayed view and its session in place when the
+new rendering has the same text as the last one."
+  (let* ((serial (with-current-buffer buffer
+                   (setq leaner-ts--info-fetch-start (float-time))
+                   (cl-incf leaner-ts--info-serial)))
          (tick (buffer-chars-modified-tick source))
          (connection (with-current-buffer source (leaner-ts-lsp-current)))
          (uri (plist-get (plist-get position :textDocument) :uri))
-         (valid (lambda () (leaner-ts--info-valid-p buffer serial source tick))))
+         (valid (lambda ()
+                  (or (leaner-ts--info-valid-p buffer serial source tick)
+                      (progn (leaner-ts--info-fetch-finished buffer serial) nil)))))
     (cl-labels
         ((failed (session error)
            (leaner-ts--rpc-close session)
+           (leaner-ts--info-fetch-finished buffer serial)
            (when (funcall valid)
              (with-current-buffer buffer
                (setq leaner-ts--info-pending nil
                      header-line-format (format "Lean: %s" (plist-get error :message)))
-               (when (= (or (plist-get error :code) 0) -32900)
+               (when (leaner-ts-lsp-reconnect-error-p error)
                  (setq leaner-ts--info-last-key nil)))))
          (request (session)
            (if (not (funcall valid)) (leaner-ts--rpc-close session)
@@ -223,22 +419,31 @@
                        (let ((line (plist-get (plist-get position :position) :line)))
                          (leaner-ts--rpc-call
                           session position "Lean.Widget.getInteractiveDiagnostics"
-                          (list :lineRange (list :start line :end (1+ line)))
+                          (if (with-current-buffer buffer leaner-ts-infoview-show-all-messages)
+                              (make-hash-table)
+                            (list :lineRange (list :start line :end (1+ line))))
                           (lambda (diagnostics)
                             (if (not (funcall valid)) (leaner-ts--rpc-close session)
                               (with-current-buffer buffer
                                 (setq header-line-format
                                       (format "%s:%d" (buffer-name source) (1+ line)))
-                                (leaner-ts--info-install
-                                 (leaner-ts--info-render goals term diagnostics) session position))))
+                                (let ((text (leaner-ts--info-render goals term diagnostics line)))
+                                  (if (and keep leaner-ts--info-session
+                                           (equal (substring-no-properties text) leaner-ts--info-rendered))
+                                      (progn (leaner-ts--rpc-close session)
+                                             (setq leaner-ts--info-pending nil))
+                                    (setq leaner-ts--info-rendered (substring-no-properties text))
+                                    (leaner-ts--info-install text session position))))
+                              (leaner-ts--info-fetch-finished buffer serial)))
                           (lambda (error) (failed session error))))))
                    (lambda (error) (failed session error)))))
               (lambda (error) (failed session error))))))
       (with-current-buffer buffer (setq leaner-ts--info-last-key key))
       (leaner-ts--rpc-connect connection uri #'request (lambda (error) (failed nil error))))))
 
-(defun leaner-ts--info-refresh (&optional force)
-  "Refresh this infoview from its source, or unconditionally with FORCE."
+(defun leaner-ts--info-refresh (&optional force keep)
+  "Refresh this infoview from its source, or unconditionally with FORCE.
+KEEP is passed to `leaner-ts--info-fetch'."
   (unless (and leaner-ts-infoview-freeze-mode (not force))
     (let ((selected (window-buffer (selected-window))))
       (when (and (not leaner-ts--info-pinned)
@@ -259,7 +464,7 @@
                        (key (list source (buffer-chars-modified-tick) (point) connection)))
                   (unless (and (not force)
                                (with-current-buffer buffer (equal key leaner-ts--info-last-key)))
-                    (leaner-ts--info-fetch buffer source (leaner-ts-lsp-position) key)))))
+                    (leaner-ts--info-fetch buffer source (leaner-ts-lsp-position) key keep)))))
           (user-error (setq header-line-format (error-message-string error))))))))
 
 (defun leaner-ts--info-idle (buffer)
@@ -279,6 +484,7 @@
   "Stop timers and release RPC data owned by the current infoview."
   (cl-incf leaner-ts--info-serial)
   (when (timerp leaner-ts--info-timer) (cancel-timer leaner-ts--info-timer))
+  (when (timerp leaner-ts--info-update-timer) (cancel-timer leaner-ts--info-update-timer))
   (leaner-ts--rpc-close leaner-ts--info-pending)
   (leaner-ts--rpc-close leaner-ts--info-session)
   (setq leaner-ts--info-timer nil leaner-ts--info-pending nil leaner-ts--info-session nil)
@@ -298,6 +504,7 @@
   :parent special-mode-map
   "g" #'revert-buffer
   "f" #'leaner-ts-infoview-freeze-mode
+  "t" #'leaner-ts-infoview-toggle-option
   "p" #'leaner-ts-infoview-pin
   "M-." #'leaner-ts--info-definition)
 
@@ -339,10 +546,13 @@
 
 ;;;###autoload
 (defun leaner-ts-infoview ()
-  "Display automatically updated Lean goals for the current source buffer."
+  "Display automatically updated Lean goals for the current source buffer.
+When the buffer has no Lean server, call `leaner-ts-infoview-start-function'."
   (interactive)
-  (require 'leaner-ts-eglot)
-  (leaner-ts-eglot-ensure)
+  (unless (derived-mode-p 'leaner-ts-mode)
+    (user-error "This command requires a Lean source buffer"))
+  (unless (run-hook-with-args-until-success 'leaner-ts-lsp-connection-functions)
+    (funcall leaner-ts-infoview-start-function))
   (leaner-ts-lsp-current)
   (leaner-ts--info-create (point-marker) nil "*leaner-ts-info*"))
 
@@ -365,13 +575,13 @@
   "Pass the hovered partial term's type and documentation to CALLBACK."
   (when-let* ((ref (get-text-property (point) 'leaner-ts-info))
               (session leaner-ts--info-session))
-    (let ((buffer (current-buffer)) (serial leaner-ts--info-serial))
+    (let ((buffer (current-buffer)))
       (leaner-ts--rpc-call
        session leaner-ts--info-position "Lean.Widget.InteractiveDiagnostics.infoToInteractive" ref
        (lambda (popup)
          (unwind-protect
              (when (and (buffer-live-p buffer)
-                        (with-current-buffer buffer (= serial leaner-ts--info-serial)))
+                        (with-current-buffer buffer (eq session leaner-ts--info-session)))
                (funcall callback
                         (string-join
                          (delq nil (list (when (plist-get popup :type)
@@ -385,7 +595,7 @@
 
 (defun leaner-ts--info-rpc-error (buffer error)
   "Schedule a refresh of BUFFER when ERROR reports an expired RPC session."
-  (when (and (buffer-live-p buffer) (= (or (plist-get error :code) 0) -32900))
+  (when (and (buffer-live-p buffer) (leaner-ts-lsp-reconnect-error-p error))
     (with-current-buffer buffer (setq leaner-ts--info-last-key nil))))
 
 (defun leaner-ts--info-definition (&optional button)
@@ -412,7 +622,6 @@
   (let ((buffer (current-buffer))
         (start (copy-marker (button-start button)))
         (end (copy-marker (button-end button) t))
-        (serial leaner-ts--info-serial)
         (session leaner-ts--info-session))
     (leaner-ts--rpc-call
      session leaner-ts--info-position "Lean.Widget.lazyTraceChildrenToInteractive"
@@ -420,7 +629,7 @@
      (lambda (children)
        (unwind-protect
            (when (and (buffer-live-p buffer)
-                      (with-current-buffer buffer (= serial leaner-ts--info-serial)))
+                      (with-current-buffer buffer (eq session leaner-ts--info-session)))
              (with-current-buffer buffer
                (let ((inhibit-read-only t))
                  (save-excursion
@@ -431,6 +640,68 @@
        (leaner-ts--info-rpc-error buffer error)
        (set-marker start nil) (set-marker end nil)
        (message "Lean trace: %s" (plist-get error :message))))))
+
+(defun leaner-ts--info-apply-edit (button)
+  "Apply the source edit carried by BUTTON."
+  (let* ((edit (button-get button 'leaner-ts-edit))
+         (source (and leaner-ts--info-source (marker-buffer leaner-ts--info-source)))
+         (range (plist-get edit :range)))
+    (unless source (user-error "The Lean source buffer has been closed"))
+    (with-current-buffer source
+      (let ((start (leaner-ts-lsp-position-to-point (plist-get range :start)))
+            (end (leaner-ts-lsp-position-to-point (plist-get range :end))))
+        (save-excursion
+          (goto-char start)
+          (delete-region start end)
+          (insert (plist-get edit :text)))))
+    (when-let* ((window (get-buffer-window source)))
+      (select-window window))))
+
+(defun leaner-ts--info-visit-source (button)
+  "Move to the source position of the message carried by BUTTON."
+  (let ((source (and leaner-ts--info-source (marker-buffer leaner-ts--info-source)))
+        (start (button-get button 'leaner-ts-source)))
+    (unless source (user-error "The Lean source buffer has been closed"))
+    (pop-to-buffer source)
+    (goto-char (leaner-ts-lsp-position-to-point start))))
+
+(defun leaner-ts-infoview-toggle-option (option)
+  "Toggle the display OPTION in this infoview and redraw it."
+  (interactive
+   (list (intern (completing-read "Toggle: " leaner-ts-infoview--display-options nil t))))
+  (unless (derived-mode-p 'leaner-ts-infoview-mode)
+    (user-error "Toggle display options in a Lean infoview buffer"))
+  (unless (memq option leaner-ts-infoview--display-options)
+    (user-error "Unknown infoview option %s" option))
+  (set (make-local-variable option) (not (symbol-value option)))
+  (message "%s %s" option (if (symbol-value option) "on" "off"))
+  (leaner-ts--info-refresh t))
+
+(defun leaner-ts--info-update (buffer)
+  "Fetch BUFFER again once its request in flight has finished."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq leaner-ts--info-update-timer nil)
+      (if (and leaner-ts--info-fetch-start (< (- (float-time) leaner-ts--info-fetch-start) 10))
+          (setq leaner-ts--info-update-timer
+                (run-with-timer leaner-ts-infoview-delay nil #'leaner-ts--info-update buffer))
+        (setq leaner-ts--info-last-key nil)
+        (if (and leaner-ts--info-source (marker-buffer leaner-ts--info-source))
+            (leaner-ts--info-refresh nil t)
+          (leaner-ts--info-idle buffer))))))
+
+(defun leaner-ts--info-source-updated (source)
+  "Refresh the infoviews of SOURCE after the server reported new results."
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (and (derived-mode-p 'leaner-ts-infoview-mode)
+                 leaner-ts--info-source (eq (marker-buffer leaner-ts--info-source) source)
+                 (not leaner-ts-infoview-freeze-mode))
+        (when (timerp leaner-ts--info-update-timer) (cancel-timer leaner-ts--info-update-timer))
+        (setq leaner-ts--info-update-timer
+              (run-with-timer leaner-ts-infoview-delay nil #'leaner-ts--info-update buffer))))))
+
+(add-hook 'leaner-ts-lsp-update-functions #'leaner-ts--info-source-updated)
 
 (defun leaner-ts-eldoc-goal (callback &rest _)
   "Pass a one-line goal at the source position to CALLBACK."

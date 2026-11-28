@@ -45,6 +45,7 @@
 (require 'leaner-ts-input)
 
 (autoload 'leaner-ts-eglot-ensure "leaner-ts-eglot" nil t)
+(autoload 'leaner-ts-lsp-mode-ensure "leaner-ts-lsp-mode" nil t)
 (autoload 'leaner-ts-infoview "leaner-ts-infoview" nil t)
 (autoload 'leaner-ts-search "leaner-ts-search" nil t)
 (autoload 'leaner-ts-find-module "leaner-ts-search" nil t)
@@ -450,11 +451,8 @@ Git and a C compiler must be available on the variable `exec-path'."
   "Number of Lean processing ranges in the current buffer.")
 
 (defun leaner-ts--eglot-managed ()
-  "Configure buffer-local progress when Eglot manages a Lean buffer."
-  (unless (eglot-managed-p) (setq leaner-ts--processing 0))
-  (setq-local mode-line-process
-              '(:eval (when (> leaner-ts--processing 0)
-                        (format " Lean:%d" leaner-ts--processing)))))
+  "Reset the processing count when Eglot stops managing a Lean buffer."
+  (unless (eglot-managed-p) (setq leaner-ts--processing 0)))
 
 ;;;###autoload
 (define-derived-mode leaner-ts-mode prog-mode "Lean"
@@ -471,6 +469,9 @@ Indentation follows lexical layout and preserves explicit proof indentation."
   (add-hook 'completion-at-point-functions #'leaner-ts-module-completion-at-point nil t)
   (add-hook 'completion-at-point-functions #'leaner-ts-symbol-completion-at-point nil t)
   (add-hook 'eglot-managed-mode-hook #'leaner-ts--eglot-managed nil t)
+  (setq-local mode-line-process
+              '(:eval (when (> leaner-ts--processing 0)
+                        (format " Lean:%d" leaner-ts--processing))))
   (let ((root (leaner-ts--project-find default-directory)))
     (setq-local compile-command
                 (if root (concat "lake -d " (shell-quote-argument (project-root root)) " build")

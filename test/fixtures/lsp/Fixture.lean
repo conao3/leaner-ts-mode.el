@@ -18,3 +18,6 @@ end Integration
 
 set_option trace.Meta.synthInstance true in
 #synth Inhabited Nat
+
+theorem try_this : 2 + 2 = 4 := by
+  exact?

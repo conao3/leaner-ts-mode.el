@@ -9,3 +9,4 @@
 
 (dev-dependency cort)
 (dev-dependency eglot)
+(dev-dependency lsp-mode)

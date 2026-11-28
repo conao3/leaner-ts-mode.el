@@ -25,10 +25,24 @@
 
 (require 'cort)
 (require 'leaner-ts-eglot)
+(require 'leaner-ts-lsp-mode)
+(load "lsp-mode-autoloads" t)
 (require 'leaner-ts-infoview)
 (require 'leaner-ts-search)
 
 (defvar trusted-content)
+(defvar lsp-session-file)
+(defvar lsp-auto-guess-root)
+(defvar lsp-keep-workspace-alive)
+(defvar lsp-enable-file-watchers)
+(defvar lsp-diagnostics-provider)
+(defvar lsp-restart)
+(defvar lsp-warn-no-matched-clients)
+(defvar lsp-headerline-breadcrumb-enable)
+(defvar lsp-modeline-code-actions-enable)
+(defvar lsp-enable-snippet)
+(defvar lsp-lens-enable)
+(declare-function lsp-workspace-shutdown "lsp-mode" (workspace))
 
 (defconst leaner-ts-test--fixture
   (expand-file-name "fixtures/lsp/Fixture.lean" (file-name-directory load-file-name))
@@ -51,6 +65,31 @@
     (when failure (error "Lean RPC %s failed: %S" method failure))
     response))
 
+(defun leaner-ts-test--refresh (info)
+  "Refresh INFO and wait until it displays a new RPC session."
+  (with-current-buffer info
+    (let ((old leaner-ts--info-session))
+      (leaner-ts--info-refresh t)
+      (leaner-ts-test--await (lambda () (with-current-buffer info (not (eq old leaner-ts--info-session))))
+                             "infoview refresh"))))
+
+(defun leaner-ts-test--try-this (source info)
+  "Apply the Try this suggestion of SOURCE from INFO and return non-nil on success."
+  (with-current-buffer source
+    (goto-char (point-min)) (search-forward "exact?") (backward-char))
+  (leaner-ts-test--refresh info)
+  (with-current-buffer info
+    (let ((pos (text-property-not-all (point-min) (point-max) 'leaner-ts-edit nil)))
+      (unless pos (error "The Try this fixture produced no suggestion button: %s" (buffer-string)))
+      (let ((text (plist-get (get-text-property pos 'leaner-ts-edit) :text)))
+        (leaner-ts--info-apply-edit (button-at pos))
+        (with-current-buffer source
+          (goto-char (point-min))
+          (and (string-prefix-p "exact " text)
+               (search-forward text nil t)
+               (not (progn (goto-char (point-min)) (search-forward "exact?" nil t)))
+               t))))))
+
 (defun leaner-ts-test--integration ()
   "Exercise input, Eglot, diagnostics and interactive RPC against Lean."
   (unless (executable-find "lake") (error "Integration tests require Lake on PATH"))
@@ -71,10 +110,12 @@
           (leaner-ts-test--await (lambda () (with-current-buffer info leaner-ts--info-session)) "initial infoview")
           (with-current-buffer info
             (push (and (string-match-p "Goal 1 (left)" (buffer-string))
-                       (string-match-p "⊢ q" (buffer-string)) t) checks)
+                       (string-match-p "⊢ q" (buffer-string))
+                       (string-match-p "^\\* All messages" (buffer-string)) t) checks)
             (goto-char (point-min)) (search-forward "⊢ q") (backward-char)
             (let* ((session leaner-ts--info-session)
                    (ref (get-text-property (point) 'leaner-ts-info))
+                   (_ (push (and (plist-member ref :__rpcref) t) checks))
                    (popup (leaner-ts-test--rpc session leaner-ts--info-position
                                                "Lean.Widget.InteractiveDiagnostics.infoToInteractive" ref)))
               (push (equal "Prop" (leaner-ts--tagged-text (plist-get popup :type))) checks)
@@ -130,6 +171,7 @@
                  (lambda () (with-current-buffer info
                               (not (get-text-property pos 'leaner-ts-lazy)))) "lazy trace expansion")
                 (push t checks)))
+            (push (leaner-ts-test--try-this source info) checks)
             (goto-char (point-max))
             (insert "\nexample : True := by\n  exact missingIdentifier\n")
             (leaner-ts-lsp-position)
@@ -140,7 +182,12 @@
             (flymake-start nil t)
             (leaner-ts-test--await (lambda () (with-current-buffer source (flymake-diagnostics))) "Flymake errors")
             (push (cl-some (lambda (diagnostic) (string-match-p "missingIdentifier" (flymake-diagnostic-text diagnostic)))
-                           (flymake-diagnostics)) checks))
+                           (flymake-diagnostics)) checks)
+            (leaner-ts-test--await
+             (lambda () (with-current-buffer info
+                          (string-match-p "missingIdentifier" (buffer-string))))
+             "infoview refresh after new diagnostics")
+            (push t checks))
           (unless (cl-every #'identity checks) (error "Failed Lean integration checks: %S" (reverse checks)))
           (length checks))
       (when (buffer-live-p info) (kill-buffer info))
@@ -149,7 +196,60 @@
       (with-current-buffer source (set-buffer-modified-p nil))
       (kill-buffer source))))
 
+(defun leaner-ts-test--lsp-mode-integration ()
+  "Exercise the infoview through lsp-mode against Lean."
+  (unless (executable-find "lake") (error "Integration tests require Lake on PATH"))
+  (let* ((source (find-file-noselect leaner-ts-test--fixture))
+         (trusted-content (list (abbreviate-file-name (file-name-directory leaner-ts-test--fixture))))
+         (lsp-session-file (make-temp-file "leaner-ts-lsp-session"))
+         (lsp-auto-guess-root t)
+         (lsp-keep-workspace-alive nil)
+         (lsp-enable-file-watchers nil)
+         (lsp-diagnostics-provider :none)
+         (lsp-restart 'ignore)
+         (lsp-warn-no-matched-clients nil)
+         (lsp-headerline-breadcrumb-enable nil)
+         (lsp-modeline-code-actions-enable nil)
+         (lsp-enable-snippet nil)
+         (lsp-lens-enable nil)
+         connection info checks)
+    (unwind-protect
+        (save-window-excursion
+          (switch-to-buffer source)
+          (leaner-ts-mode)
+          (leaner-ts-lsp-mode-ensure)
+          (leaner-ts-test--await
+           (lambda () (with-current-buffer source
+                        (let ((current (leaner-ts-lsp-mode--current)))
+                          (and current (leaner-ts-lsp-live-p current)))))
+           "lsp-mode initialization")
+          (setq connection (leaner-ts-lsp-current))
+          (push (leaner-ts-lsp-mode--connection-p connection) checks)
+          (goto-char (point-min)) (search-forward "constructor")
+          (setq info (leaner-ts-infoview))
+          (leaner-ts-test--await (lambda () (with-current-buffer info leaner-ts--info-session)) "initial infoview")
+          (with-current-buffer info
+            (push (and (string-match-p "Goal 1 (left)" (buffer-string))
+                       (string-match-p "⊢ q" (buffer-string)) t) checks)
+            (goto-char (point-min)) (search-forward "⊢ q") (backward-char)
+            (let* ((ref (get-text-property (point) 'leaner-ts-info))
+                   (popup (leaner-ts-test--rpc leaner-ts--info-session leaner-ts--info-position
+                                               "Lean.Widget.InteractiveDiagnostics.infoToInteractive" ref)))
+              (push (and (plist-member ref :__rpcref) t) checks)
+              (push (equal "Prop" (leaner-ts--tagged-text (plist-get popup :type))) checks)))
+          (push (leaner-ts-test--try-this source info) checks)
+          (unless (cl-every #'identity checks) (error "Failed lsp-mode integration checks: %S" (reverse checks)))
+          (length checks))
+      (when (buffer-live-p info) (kill-buffer info))
+      (when connection (lsp-workspace-shutdown (leaner-ts-lsp-mode--connection-workspace connection)))
+      (with-current-buffer source (set-buffer-modified-p nil))
+      (kill-buffer source)
+      (delete-file lsp-session-file))))
+
 (cort-deftest leaner-ts-mode/real-server
-  '((:eq (leaner-ts-test--integration) 13)))
+  '((:eq (leaner-ts-test--integration) 16)))
+
+(cort-deftest leaner-ts-mode/real-server-lsp-mode
+  '((:eq (leaner-ts-test--lsp-mode-integration) 5)))
 
 ;;; leaner-ts-integration-tests.el ends here
