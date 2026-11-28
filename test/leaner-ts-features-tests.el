@@ -85,6 +85,17 @@
     (:eq (with-temp-buffer
            (leaner-ts-infoview-mode)
            (leaner-ts-infoview-freeze-mode 1)
-           leaner-ts-infoview-freeze-mode) t)))
+           leaner-ts-infoview-freeze-mode) t)
+    (:eq (let ((source (generate-new-buffer " *lean source*")))
+           (unwind-protect
+               (save-window-excursion
+                 (switch-to-buffer source)
+                 (insert "abc")
+                 (with-temp-buffer
+                   (leaner-ts-infoview-mode)
+                   (setq leaner-ts--info-source (with-current-buffer source (point-min-marker)))
+                   (ignore-errors (leaner-ts--info-refresh t))
+                   (eq (marker-buffer leaner-ts--info-source) source)))
+             (kill-buffer source))) t)))
 
 ;;; leaner-ts-features-tests.el ends here

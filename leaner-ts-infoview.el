@@ -250,7 +250,7 @@
         (unless leaner-ts--info-pinned
           (when-let* ((window (get-buffer-window source t)))
             (setq source-point (window-point window))
-            (set-marker leaner-ts--info-source source-point)))
+            (set-marker leaner-ts--info-source source-point source)))
         (condition-case error
             (with-current-buffer source
               (save-excursion
