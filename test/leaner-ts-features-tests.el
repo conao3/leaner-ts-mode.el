@@ -337,6 +337,18 @@
               (insert-text-button "f" 'type 'leaner-ts-term)
               (get-text-property 1 'mouse-face))
             nil)
+    (:eq (let ((source (generate-new-buffer " *lean source*")))
+           (unwind-protect
+               (save-window-excursion
+                 (delete-other-windows)
+                 (switch-to-buffer source)
+                 (let ((window (selected-window)))
+                   (with-temp-buffer
+                     (leaner-ts-infoview-mode)
+                     (setq leaner-ts--info-source (with-current-buffer source (point-min-marker)))
+                     (eq (leaner-ts--info-source-window (current-buffer)) window))))
+             (kill-buffer source)))
+         t)
     (:equal (let ((leaner-ts-infoview-hover nil))
               (leaner-ts--hover-help-echo (selected-window) nil 1))
             "RET: definition; move point here for type and documentation")

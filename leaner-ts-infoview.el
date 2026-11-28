@@ -1458,6 +1458,13 @@ it and its term."
   (when (and (buffer-live-p buffer) (leaner-ts-lsp-reconnect-error-p error))
     (with-current-buffer buffer (setq leaner-ts--info-last-key nil))))
 
+(defun leaner-ts--info-source-window (buffer)
+  "Return a window showing the source of the infoview BUFFER, or nil."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when-let* ((source (and (markerp leaner-ts--info-source) (marker-buffer leaner-ts--info-source))))
+        (get-buffer-window source)))))
+
 (defun leaner-ts--info-definition (&optional button)
   "Visit the definition referenced by BUTTON or the term at point."
   (interactive)
@@ -1465,17 +1472,21 @@ it and its term."
                (get-text-property (point) 'leaner-ts-info)))
         (session leaner-ts--info-session)
         (position leaner-ts--info-position)
-        (buffer (or leaner-ts--hover-infoview (current-buffer))))
+        (buffer (or leaner-ts--hover-infoview (current-buffer)))
+        (popup leaner-ts--hover-infoview))
     (unless (and ref session) (user-error "There is no Lean term at point"))
-    (when leaner-ts--hover-infoview (leaner-ts--hover-leave))
     (leaner-ts--rpc-call
      session position "Lean.Widget.getGoToLocation"
      (list :kind "definition" :info ref)
      (lambda (locations)
+       (when popup (leaner-ts--hover-leave))
        (if (length> locations 0)
-           (leaner-ts-lsp-visit-location (leaner-ts--session-connection session) (aref locations 0))
+           (let ((window (leaner-ts--info-source-window buffer)))
+             (when window (select-window window))
+             (leaner-ts-lsp-visit-location (leaner-ts--session-connection session) (aref locations 0)))
          (message "No definition location for this term")))
      (lambda (error)
+       (when popup (leaner-ts--hover-leave))
        (leaner-ts--info-rpc-error buffer error)
        (message "Lean definition: %s" (plist-get error :message))))))
 
