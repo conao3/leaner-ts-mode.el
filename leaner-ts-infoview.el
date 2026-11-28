@@ -1241,7 +1241,9 @@ An empty QUERY shows the message as Lean reported it."
         (save-excursion
           (delete-region marker end)
           (goto-char marker)
-          (let ((leaner-ts--render-headings nil)) (funcall render))))
+          (let ((leaner-ts--render-headings nil)) (funcall render))
+          (when (and (bolp) (not (bobp)) (eq (char-after) ?\n))
+            (delete-char 1))))
       (leaner-ts--info-load-pending)))
   (set-marker marker nil) (set-marker end nil))
 
