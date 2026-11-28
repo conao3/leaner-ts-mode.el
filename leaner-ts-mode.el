@@ -5,7 +5,7 @@
 ;; Author: Naoya Yamashita <conao3@gmail.com>
 ;; Version: 0.4.0
 ;; Keywords: languages
-;; Package-Requires: ((emacs "30.1"))
+;; Package-Requires: ((emacs "30.1") (posframe "1.5.4"))
 ;; URL: https://github.com/conao3/leaner-ts-mode.el
 
 ;; This program is free software: you can redistribute it and/or modify

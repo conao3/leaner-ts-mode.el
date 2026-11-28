@@ -126,6 +126,12 @@
                    (popup (leaner-ts-test--rpc session leaner-ts--info-position
                                                "Lean.Widget.InteractiveDiagnostics.infoToInteractive" ref)))
               (push (equal "Prop" (leaner-ts--tagged-text (plist-get popup :type))) checks)
+              (push (with-temp-buffer
+                      (leaner-ts--hover-insert popup)
+                      (and (equal "q : Prop" (buffer-substring-no-properties 1 (line-end-position)))
+                           (plist-member (get-text-property 5 'leaner-ts-info) :__rpcref)
+                           t))
+                    checks)
               (setq pin (leaner-ts-infoview-pin))
               (leaner-ts-infoview-freeze-mode 1)
               (with-current-buffer source (goto-char (point-min)) (search-forward "n + n"))
@@ -264,7 +270,13 @@
                    (popup (leaner-ts-test--rpc leaner-ts--info-session leaner-ts--info-position
                                                "Lean.Widget.InteractiveDiagnostics.infoToInteractive" ref)))
               (push (and (plist-member ref :__rpcref) t) checks)
-              (push (equal "Prop" (leaner-ts--tagged-text (plist-get popup :type))) checks)))
+              (push (equal "Prop" (leaner-ts--tagged-text (plist-get popup :type))) checks)
+              (push (with-temp-buffer
+                      (leaner-ts--hover-insert popup)
+                      (and (equal "q : Prop" (buffer-substring-no-properties 1 (line-end-position)))
+                           (plist-member (get-text-property 5 'leaner-ts-info) :__rpcref)
+                           t))
+                    checks)))
           (push (leaner-ts-test--try-this source info) checks)
           (unless (cl-every #'identity checks) (error "Failed lsp-mode integration checks: %S" (reverse checks)))
           (length checks))
@@ -275,9 +287,9 @@
       (delete-file lsp-session-file))))
 
 (cort-deftest leaner-ts-mode/real-server
-  '((:eq (leaner-ts-test--integration) 19)))
+  '((:eq (leaner-ts-test--integration) 20)))
 
 (cort-deftest leaner-ts-mode/real-server-lsp-mode
-  '((:eq (leaner-ts-test--lsp-mode-integration) 5)))
+  '((:eq (leaner-ts-test--lsp-mode-integration) 6)))
 
 ;;; leaner-ts-integration-tests.el ends here

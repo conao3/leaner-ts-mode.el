@@ -41,7 +41,8 @@ input, and infoview do not load either client; starting a server is an
 explicit command.
 
 * Install
-leaner-ts-mode needs Emacs 30.1.  Install it from GitHub with [[https://github.com/conao3/leaf.el][leaf.el]]:
+leaner-ts-mode needs Emacs 30.1 and [[https://github.com/tumashu/posframe][posframe]] from GNU ELPA, which the
+package manager installs with it.  Install it from GitHub with [[https://github.com/conao3/leaf.el][leaf.el]]:
 
 #+begin_src emacs-lisp
   (leaf leaner-ts-mode
@@ -49,7 +50,7 @@ leaner-ts-mode needs Emacs 30.1.  Install it from GitHub with [[https://github.c
 #+end_src
 
 The same works with =use-package= =:vc= or =package-vc-install=.  To use a
-local clone, add it to =load-path= and =(require 'leaner-ts-mode)=.
+local clone, add it and posframe to =load-path= and =(require 'leaner-ts-mode)=.
 
 Run =M-x leaner-ts-install-grammar= once, then open a =.lean= file. The command
 fetches the tested grammar commit =d3c99bdcfad217d289bc513c51e6f825fcf9484f=
@@ -98,7 +99,9 @@ file, nearest first.
 
 Move point onto a term to highlight the whole subexpression and see
 =expression : type= and its documentation through ElDoc; =RET= or =M-.=
-visits its definition when Lean provides a location. Each message shows its
+visits its definition when Lean provides a location. Rest the mouse on a
+term to see the same in a popup. Terms in the popup open their own popups,
+and clicking one visits its definition. Each message shows its
 severity and a =File:line:column= button that jumps to the source. A
 suggestion from =exact?=, =simp?= and similar tactics shows an =[apply]=
 button that replaces the tactic in the source. =▶= expands a trace, and =s=
@@ -175,6 +178,10 @@ own library snapshot; Lean checks the inserted name in your local project.
 =leaner-ts-infoview-delay= controls the idle update delay (default: 0.3 seconds).
 =leaner-ts-infoview-start-function= starts the server when the infoview finds
 none (default: =leaner-ts-eglot-ensure=).
+=leaner-ts-infoview-hover= shows the popup for the term under the mouse
+(default: t; nil turns it off), and =leaner-ts-infoview-hover-delay= is how
+long the mouse rests before it appears (default: 0.3 seconds). The popup
+needs a graphical frame.
 
 These infoview options default to nil, except =leaner-ts-infoview-show-all-messages=
 (default: t); =t= in an infoview toggles them for that view:
@@ -199,7 +206,8 @@ to the right); =display-buffer-alist= overrides it.
 =leaner-ts-infoview-goal-count=, =leaner-ts-infoview-case=,
 =leaner-ts-infoview-hypothesis=, =leaner-ts-infoview-inaccessible=,
 =leaner-ts-infoview-turnstile= and =leaner-ts-infoview-term-highlight= style
-the view.
+the view; =leaner-ts-infoview-hover= and =leaner-ts-infoview-hover-border=
+color the popup.
 
 For a
 one-line goal in source-buffer ElDoc, add =leaner-ts-eldoc-goal= to that

@@ -316,4 +316,53 @@
                    (eq (marker-buffer leaner-ts--info-source) source)))
              (kill-buffer source))) t)))
 
+(defun leaner-ts-test--hover-text ()
+  "Return the popup text of a term, and whether its parts keep references."
+  (with-temp-buffer
+    (leaner-ts--hover-insert
+     '(:exprExplicit (:tag [(:info (:p "1")) (:append [(:tag [(:info (:p "2")) (:text "f")]) (:text " x")])])
+       :type (:tag [(:info (:p "3")) (:text "Nat")])
+       :doc " Doubles a number. "))
+    (list (buffer-string)
+          (plist-get (get-text-property 1 'leaner-ts-info) :p)
+          (plist-get (get-text-property 3 'leaner-ts-info) :p)
+          (plist-get (get-text-property 7 'leaner-ts-info) :p))))
+
+(cort-deftest leaner-ts-mode/infoview-hover
+  '((:equal (leaner-ts-test--hover-text) '("f x : Nat\n\nDoubles a number." "2" "1" "3"))
+    (:equal (with-temp-buffer
+              (leaner-ts--hover-insert '(:type (:text "Prop")))
+              (buffer-string)) "Prop")
+    (:equal (let ((leaner-ts-infoview-hover nil))
+              (leaner-ts--hover-help-echo (selected-window) nil 1))
+            "RET: definition; move point here for type and documentation")
+    (:equal (let ((window (selected-window)))
+              (list (leaner-ts--hover-kept-level
+                     `((:level 1 :window ,window :start 10 :end 15 :buffer nil)) (cons window 12))
+                    (leaner-ts--hover-kept-level
+                     `((:level 1 :window ,window :start 10 :end 15 :buffer nil)) (cons window 15))
+                    (leaner-ts--hover-kept-level
+                     `((:level 1 :window ,window :start 10 :end 15 :buffer nil)
+                       (:level 2 :window ,window :start 1 :end 3 :buffer ,(window-buffer window)))
+                     (cons window 40))
+                    (leaner-ts--hover-kept-level
+                     `((:level 1 :window ,window :start 10 :end 15 :buffer nil)) nil)))
+            '(1 0 2 0))
+    (:equal (list (leaner-ts--hover-poshandler
+                   '(:position [100 40 60] :posframe-width 200 :posframe-height 80
+                     :parent-frame-width 800 :parent-frame-height 600))
+                  (leaner-ts--hover-poshandler
+                   '(:position [700 540 560] :posframe-width 200 :posframe-height 80
+                     :parent-frame-width 800 :parent-frame-height 600)))
+            '((100 . 60) (600 . 460)))
+    (:equal (with-temp-buffer
+              (leaner-ts--insert-markdown
+               "Natural numbers.\n\nSpecial-cased by the kernel and\nthe compiler ([GMP](https://gmplib.org/)); `Nat` is **fast**.\n\n* one\n  more\n* two\n\n```lean\nexample : 1 = 1 := rfl\n  indented\n```")
+              (list (buffer-string)
+                    (let ((case-fold-search nil))
+                      (get-text-property (1+ (string-match "Nat\\b" (buffer-string))) 'face))
+                    (and (button-at (1+ (string-search "GMP" (buffer-string)))) t)))
+            '("Natural numbers.\n\nSpecial-cased by the kernel and the compiler (GMP); Nat is fast.\n\n* one more\n* two\n\nexample : 1 = 1 := rfl\n  indented"
+              leaner-ts-infoview-code t))))
+
 ;;; leaner-ts-features-tests.el ends here

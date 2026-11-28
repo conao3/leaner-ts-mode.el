@@ -27,6 +27,7 @@
 (require 'eldoc)
 (require 'imenu)
 (require 'outline)
+(require 'posframe)
 (require 'seq)
 (require 'xml)
 (require 'leaner-ts-mode)
@@ -90,6 +91,27 @@
 (defcustom leaner-ts-infoview-show-all-messages t
   "Non-nil means list every message of the file below the cursor's messages."
   :type 'boolean
+  :group 'leaner-ts)
+
+(defcustom leaner-ts-infoview-hover t
+  "Non-nil means show a popup for the term under the mouse in the infoview.
+The popup shows the term, its type and its documentation.  Terms in the
+popup show their own popups, and clicking a term visits its definition.
+The popup needs a frame where `posframe-workable-p' is non-nil."
+  :type 'boolean
+  :group 'leaner-ts)
+
+(defcustom leaner-ts-infoview-hover-delay 0.3
+  "Seconds the mouse rests on a term before its popup appears."
+  :type 'number
+  :group 'leaner-ts)
+
+(defface leaner-ts-infoview-hover '((t :inherit default))
+  "Face whose background colors the hover popup of the Lean infoview."
+  :group 'leaner-ts)
+
+(defface leaner-ts-infoview-hover-border '((t :inherit shadow))
+  "Face whose foreground colors the border of the hover popup."
   :group 'leaner-ts)
 
 (defconst leaner-ts-infoview--display-options
@@ -207,9 +229,8 @@ The value is (MVARID KIND FVARID) with KIND `hypType' or `target'.")
 
 (define-button-type 'leaner-ts-term
   'face nil
-  'mouse-face 'highlight
   'follow-link t
-  'help-echo "RET: definition; move point here for type and documentation"
+  'help-echo #'leaner-ts--hover-help-echo
   'action #'leaner-ts--info-definition)
 
 (defun leaner-ts--tagged-text (value)
@@ -1092,6 +1113,345 @@ When the buffer has no Lean server, call `leaner-ts-infoview-start-function'."
          (funcall callback nil)))
       t)))
 
+(defvar leaner-ts--hover-popups nil
+  "Hover popups on screen, outermost first.
+Each element is a plist with :level, :buffer, :window, :start, :end,
+:session, :value, :overlay and :kept, the time the mouse was last on the
+popup or on its term.")
+
+(defvar leaner-ts--hover-target nil
+  "Term waiting for its popup, as (WINDOW START END LEVEL REF).")
+
+(defvar leaner-ts--hover-fetching nil
+  "Term whose popup is being fetched, in the form of `leaner-ts--hover-target'.")
+
+(defvar leaner-ts--hover-timer nil
+  "Timer showing the popup of `leaner-ts--hover-target'.")
+
+(defvar leaner-ts--hover-poll nil
+  "Timer hiding the popups and the highlight that the mouse has left.")
+
+(defvar leaner-ts--hover-highlight nil
+  "Overlay highlighting the innermost term under the mouse.")
+
+(defvar leaner-ts--hover-serial 0
+  "Generation number for rejecting stale hover responses.")
+
+(defconst leaner-ts--hover-grace 0.4
+  "Seconds a popup stays after the mouse leaves it and its term.")
+
+(defvar-local leaner-ts--hover-level 0
+  "Depth of the popup shown in this buffer, or 0 in an infoview.")
+
+(defvar-local leaner-ts--hover-infoview nil
+  "Infoview owning the popup shown in this buffer.")
+
+(defvar-keymap leaner-ts-hover-mode-map
+  :doc "Keymap for Lean infoview hover popups."
+  "<down-mouse-1>" #'ignore)
+
+(define-derived-mode leaner-ts-hover-mode special-mode "Lean Hover"
+  "Display the type and documentation of a term in the Lean infoview."
+  (setq-local mode-line-format nil
+              header-line-format nil
+              cursor-type nil)
+  (visual-line-mode 1))
+
+(defun leaner-ts--hover-help-echo (window _object pos)
+  "Highlight the term at POS in WINDOW and request its popup.
+Return the help text shown when popups are unavailable."
+  (leaner-ts--hover-mark window pos)
+  (if (not (and leaner-ts-infoview-hover (posframe-workable-p)))
+      "RET: definition; move point here for type and documentation"
+    (leaner-ts--hover-request window pos)
+    nil))
+
+(defun leaner-ts--hover-mark (window pos)
+  "Highlight the innermost term at POS in WINDOW while the mouse is on it."
+  (when (window-live-p window)
+    (with-current-buffer (window-buffer window)
+      (when-let* ((span (save-excursion (goto-char pos) (leaner-ts--info-term-span))))
+        (unless (overlayp leaner-ts--hover-highlight)
+          (setq leaner-ts--hover-highlight (make-overlay 1 1))
+          (overlay-put leaner-ts--hover-highlight 'face 'leaner-ts-infoview-term-highlight))
+        (move-overlay leaner-ts--hover-highlight (car span) (cdr span) (current-buffer))
+        (overlay-put leaner-ts--hover-highlight 'window window)
+        (leaner-ts--hover-start-poll)))))
+
+(defun leaner-ts--hover-start-poll ()
+  "Start watching the mouse unless it is already watched."
+  (unless (timerp leaner-ts--hover-poll)
+    (setq leaner-ts--hover-poll (run-with-timer 0.1 0.1 #'leaner-ts--hover-check))))
+
+(defun leaner-ts--hover-request (window pos)
+  "Show the popup of the term at POS in WINDOW after the hover delay."
+  (when (window-live-p window)
+    (with-current-buffer (window-buffer window)
+      (when-let* ((ref (get-text-property pos 'leaner-ts-info))
+                  (span (save-excursion (goto-char pos) (leaner-ts--info-term-span))))
+        (let ((target (list window (car span) (cdr span) (1+ leaner-ts--hover-level) ref)))
+          (unless (or (equal target leaner-ts--hover-target)
+                      (equal target leaner-ts--hover-fetching)
+                      (seq-some (lambda (popup)
+                                  (and (eq (plist-get popup :window) window)
+                                       (eql (plist-get popup :start) (car span))
+                                       (eql (plist-get popup :end) (cdr span))))
+                                leaner-ts--hover-popups))
+            (setq leaner-ts--hover-target target)
+            (when (timerp leaner-ts--hover-timer) (cancel-timer leaner-ts--hover-timer))
+            (setq leaner-ts--hover-timer
+                  (run-with-timer leaner-ts-infoview-hover-delay nil #'leaner-ts--hover-fire))))))))
+
+(defun leaner-ts--hover-mouse ()
+  "Return (WINDOW . POS) of the text under the mouse, or nil."
+  (pcase (mouse-pixel-position)
+    (`(,(and frame (pred framep)) ,(and x (pred integerp)) . ,(and y (pred integerp)))
+     (let ((posn (posn-at-x-y x y frame)))
+       (when (and (windowp (posn-window posn)) (not (posn-area posn)) (posn-point posn))
+         (cons (posn-window posn) (posn-point posn)))))))
+
+(defun leaner-ts--hover-on-p (mouse window start end)
+  "Return non-nil when MOUSE is on the text from START to END in WINDOW."
+  (and mouse (eq (car mouse) window) (<= start (cdr mouse)) (< (cdr mouse) end)))
+
+(defun leaner-ts--hover-kept-level (popups mouse)
+  "Return the deepest level of POPUPS kept open by MOUSE, or 0.
+MOUSE keeps a popup open while it is on the popup or on the term the popup
+describes."
+  (let ((level 0))
+    (dolist (popup popups level)
+      (when (or (leaner-ts--hover-on-p mouse (plist-get popup :window)
+                                       (plist-get popup :start) (plist-get popup :end))
+                (and mouse (eq (window-buffer (car mouse)) (plist-get popup :buffer))))
+        (setq level (max level (plist-get popup :level)))))))
+
+(defun leaner-ts--hover-fire ()
+  "Request the popup of `leaner-ts--hover-target' if the mouse is still on it."
+  (pcase-let* ((target leaner-ts--hover-target)
+               (`(,window ,start ,end ,_ ,ref) target))
+    (setq leaner-ts--hover-timer nil
+          leaner-ts--hover-target nil)
+    (when (and target (window-live-p window)
+               (leaner-ts--hover-on-p (leaner-ts--hover-mouse) window start end))
+      (with-current-buffer (window-buffer window)
+        (let ((session leaner-ts--info-session)
+              (position leaner-ts--info-position)
+              (infoview (or leaner-ts--hover-infoview (current-buffer)))
+              (serial (cl-incf leaner-ts--hover-serial)))
+          (when session
+            (setq leaner-ts--hover-fetching target)
+            (leaner-ts--rpc-call
+             session position "Lean.Widget.InteractiveDiagnostics.infoToInteractive" ref
+             (lambda (popup)
+               (when (= serial leaner-ts--hover-serial) (setq leaner-ts--hover-fetching nil))
+               (if (and (= serial leaner-ts--hover-serial)
+                        (leaner-ts--hover-session-live-p infoview session)
+                        (leaner-ts--hover-on-p (leaner-ts--hover-mouse) window start end))
+                   (leaner-ts--hover-show target session position infoview popup)
+                 (leaner-ts--rpc-release-value session popup)))
+             (lambda (error)
+               (when (= serial leaner-ts--hover-serial) (setq leaner-ts--hover-fetching nil))
+               (leaner-ts--info-rpc-error infoview error)))))))))
+
+(defun leaner-ts--hover-session-live-p (infoview session)
+  "Return non-nil when INFOVIEW still displays the references of SESSION."
+  (and (buffer-live-p infoview)
+       (eq (buffer-local-value 'leaner-ts--info-session infoview) session)))
+
+(defun leaner-ts--hover-insert (popup)
+  "Insert the term, type and documentation of the Lean InfoPopup POPUP."
+  (let ((leaner-ts--render-info nil)
+        (leaner-ts--render-path nil)
+        (leaner-ts--render-location nil)
+        (leaner-ts--render-subexpr nil)
+        (leaner-ts--render-selection nil)
+        (leaner-ts--render-headings nil)
+        (expr (plist-get popup :exprExplicit))
+        (type (plist-get popup :type))
+        (doc (and (stringp (plist-get popup :doc)) (string-trim (plist-get popup :doc)))))
+    (when expr (leaner-ts--insert-tagged expr))
+    (when (and expr type) (insert " : "))
+    (when type (leaner-ts--insert-tagged type))
+    (when (and doc (not (string-empty-p doc)))
+      (unless (bobp) (insert "\n\n"))
+      (leaner-ts--insert-markdown doc))))
+
+(defun leaner-ts--insert-markdown-inline (text)
+  "Insert TEXT, rendering Markdown code spans, links and strong emphasis."
+  (let ((pos 0))
+    (while (string-match "`\\([^`]+\\)`\\|\\[\\([^]]+\\)\\](\\([^)]+\\))\\|\\*\\*\\([^*]+\\)\\*\\*" text pos)
+      (insert (substring text pos (match-beginning 0)))
+      (let ((start (point))
+            (code (match-string 1 text))
+            (label (match-string 2 text))
+            (url (match-string 3 text))
+            (strong (match-string 4 text)))
+        (cond
+         (code (insert code) (add-face-text-property start (point) 'leaner-ts-infoview-code))
+         (label (insert-text-button label 'follow-link t 'help-echo url
+                                    'action (lambda (_) (browse-url url))))
+         (t (insert strong) (add-face-text-property start (point) 'bold))))
+      (setq pos (match-end 0)))
+    (insert (substring text pos))))
+
+(defun leaner-ts--insert-markdown (doc)
+  "Insert the Markdown DOC, joining the lines of each paragraph.
+Fenced code blocks keep their lines; list items and headings start new
+lines."
+  (let ((fence nil) (paragraph nil))
+    (cl-flet ((flush ()
+                (when paragraph
+                  (unless (or (bobp) (bolp)) (insert "\n"))
+                  (leaner-ts--insert-markdown-inline (string-join (nreverse paragraph) " "))
+                  (setq paragraph nil))))
+      (dolist (line (split-string doc "\n"))
+        (cond
+         ((string-match-p "\\`[ \t]*```" line)
+          (flush)
+          (setq fence (not fence)))
+         (fence
+          (unless (or (bobp) (bolp)) (insert "\n"))
+          (let ((start (point)))
+            (insert line)
+            (add-face-text-property start (point) 'leaner-ts-infoview-code)))
+         ((string-blank-p line)
+          (flush)
+          (unless (bobp)
+            (while (not (looking-back "\n\n" (- (point) 2))) (insert "\n"))))
+         ((string-match-p "\\`[ \t]*\\([-*+] \\|[0-9]+[.)] \\|#+ \\)" line)
+          (flush)
+          (push (string-trim line) paragraph))
+         (t (push (string-trim line) paragraph))))
+      (flush))))
+
+(defun leaner-ts--hover-poshandler (info)
+  "Place the popup below its term, or above it when there is no room.
+INFO is the plist that `posframe-show' passes; its :position is a vector
+\[X TOP BOTTOM] of the term in the parent frame."
+  (let* ((anchor (plist-get info :position))
+         (width (plist-get info :posframe-width))
+         (height (plist-get info :posframe-height))
+         (frame-width (plist-get info :parent-frame-width))
+         (frame-height (plist-get info :parent-frame-height)))
+    (cons (max 0 (min (aref anchor 0) (- frame-width width)))
+          (if (and (> (+ (aref anchor 2) height) frame-height)
+                   (>= (- (aref anchor 1) height) 0))
+              (- (aref anchor 1) height)
+            (aref anchor 2)))))
+
+(defun leaner-ts--hover-anchor (window start)
+  "Return [X TOP BOTTOM] of START in WINDOW relative to its top-level frame."
+  (when-let* ((posn (posn-at-point start window))
+              (xy (posn-x-y posn)))
+    (let* ((edges (window-inside-pixel-edges window))
+           (x (+ (nth 0 edges) (car xy)))
+           (y (+ (nth 1 edges) (cdr xy)))
+           (height (or (cdr (posn-object-width-height posn)) (frame-char-height (window-frame window))))
+           (frame (window-frame window)))
+      (while (frame-parent frame)
+        (let ((origin (frame-position frame)))
+          (setq x (+ x (car origin)) y (+ y (cdr origin)) frame (frame-parent frame))))
+      (vector x y (+ y height)))))
+
+(defun leaner-ts--hover-show (target session position infoview popup)
+  "Show POPUP of SESSION for TARGET, a term of INFOVIEW at POSITION."
+  (pcase-let ((`(,window ,start ,end ,level ,_) target))
+    (leaner-ts--hover-hide level)
+    (let ((buffer (get-buffer-create (format " *leaner-ts-hover-%d*" level)))
+          (root (if (= level 1) window (plist-get (car leaner-ts--hover-popups) :window))))
+      (with-current-buffer buffer
+        (unless (derived-mode-p 'leaner-ts-hover-mode) (leaner-ts-hover-mode))
+        (setq leaner-ts--hover-level level
+              leaner-ts--hover-infoview infoview
+              leaner-ts--info-session session
+              leaner-ts--info-position position)
+        (let ((inhibit-read-only t))
+          (erase-buffer)
+          (leaner-ts--hover-insert popup)
+          (goto-char (point-min))))
+      (if-let* (((window-live-p root))
+                ((> (buffer-size buffer) 0))
+                (anchor (leaner-ts--hover-anchor window start)))
+          (let ((overlay (make-overlay start end (window-buffer window))))
+            (overlay-put overlay 'face 'leaner-ts-infoview-term-highlight)
+            (overlay-put overlay 'window window)
+            (with-selected-window root
+              (let ((posframe-mouse-banish-function #'ignore))
+                (posframe-show buffer
+                               :position anchor
+                               :poshandler #'leaner-ts--hover-poshandler
+                               :max-width 80
+                               :max-height 20
+                               :internal-border-width 6
+                               :right-fringe 8
+                               :border-width 1
+                               :border-color (face-foreground 'leaner-ts-infoview-hover-border nil t)
+                               :background-color (face-background 'leaner-ts-infoview-hover nil t))))
+            (with-current-buffer buffer
+              (setq-local fringe-indicator-alist '((continuation nil nil))))
+            (setq leaner-ts--hover-popups
+                  (append leaner-ts--hover-popups
+                          (list (list :level level :buffer buffer :window window
+                                      :start start :end end :session session :value popup
+                                      :overlay overlay :kept (float-time)))))
+            (leaner-ts--hover-start-poll))
+        (leaner-ts--rpc-release-value session popup)))))
+
+(defun leaner-ts--hover-hide (level)
+  "Hide the popups at LEVEL and deeper, and release their references."
+  (setq leaner-ts--hover-popups
+        (seq-remove (lambda (popup)
+                      (when (>= (plist-get popup :level) level)
+                        (posframe-hide (plist-get popup :buffer))
+                        (delete-overlay (plist-get popup :overlay))
+                        (leaner-ts--rpc-release-value (plist-get popup :session) (plist-get popup :value))
+                        t))
+                    leaner-ts--hover-popups)))
+
+(defun leaner-ts--hover-check ()
+  "Hide the highlight and the popups that the mouse has left.
+A popup stays for `leaner-ts--hover-grace' seconds after the mouse leaves
+it and its term."
+  (let ((mouse (leaner-ts--hover-mouse)))
+    (when (and (overlayp leaner-ts--hover-highlight) (overlay-buffer leaner-ts--hover-highlight)
+               (not (leaner-ts--hover-on-p mouse (overlay-get leaner-ts--hover-highlight 'window)
+                                           (overlay-start leaner-ts--hover-highlight)
+                                           (overlay-end leaner-ts--hover-highlight))))
+      (delete-overlay leaner-ts--hover-highlight))
+    (when leaner-ts--hover-popups (leaner-ts--hover-check-popups mouse))
+    (unless (or leaner-ts--hover-popups
+                (and (overlayp leaner-ts--hover-highlight) (overlay-buffer leaner-ts--hover-highlight)))
+      (cancel-timer leaner-ts--hover-poll)
+      (setq leaner-ts--hover-poll nil))))
+
+(defun leaner-ts--hover-check-popups (mouse)
+  "Hide the popups that MOUSE left more than `leaner-ts--hover-grace' ago."
+  (let* ((kept (leaner-ts--hover-kept-level leaner-ts--hover-popups mouse))
+         (now (float-time))
+         (root (car leaner-ts--hover-popups)))
+    (if (not (and leaner-ts-infoview-hover root
+                  (window-live-p (plist-get root :window))
+                  (with-current-buffer (window-buffer (plist-get root :window))
+                    (leaner-ts--hover-session-live-p (or leaner-ts--hover-infoview (current-buffer))
+                                                     (plist-get root :session)))))
+        (leaner-ts--hover-hide 1)
+      (dolist (popup leaner-ts--hover-popups)
+        (when (<= (plist-get popup :level) kept)
+          (plist-put popup :kept now)))
+      (when-let* ((expired (seq-find (lambda (popup)
+                                       (> (- now (plist-get popup :kept)) leaner-ts--hover-grace))
+                                     leaner-ts--hover-popups)))
+        (leaner-ts--hover-hide (plist-get expired :level))))))
+
+(defun leaner-ts--hover-leave ()
+  "Hide every popup and select the window of the outermost popup's term."
+  (let ((window (plist-get (car leaner-ts--hover-popups) :window)))
+    (setq leaner-ts--hover-target nil)
+    (leaner-ts--hover-hide 1)
+    (when (window-live-p window)
+      (select-frame-set-input-focus (window-frame window))
+      (select-window window))))
+
 (defun leaner-ts--info-rpc-error (buffer error)
   "Schedule a refresh of BUFFER when ERROR reports an expired RPC session."
   (when (and (buffer-live-p buffer) (leaner-ts-lsp-reconnect-error-p error))
@@ -1103,10 +1463,12 @@ When the buffer has no Lean server, call `leaner-ts-infoview-start-function'."
   (let ((ref (if button (button-get button 'leaner-ts-info)
                (get-text-property (point) 'leaner-ts-info)))
         (session leaner-ts--info-session)
-        (buffer (current-buffer)))
+        (position leaner-ts--info-position)
+        (buffer (or leaner-ts--hover-infoview (current-buffer))))
     (unless (and ref session) (user-error "There is no Lean term at point"))
+    (when leaner-ts--hover-infoview (leaner-ts--hover-leave))
     (leaner-ts--rpc-call
-     session leaner-ts--info-position "Lean.Widget.getGoToLocation"
+     session position "Lean.Widget.getGoToLocation"
      (list :kind "definition" :info ref)
      (lambda (locations)
        (if (length> locations 0)
