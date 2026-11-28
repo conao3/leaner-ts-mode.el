@@ -3,7 +3,6 @@
 ;; Copyright (C) 2026  Naoya Yamashita
 
 ;; Author: Naoya Yamashita <conao3@gmail.com>
-;; Assisted-by: Codex:gpt-6.1-sol
 ;; URL: https://github.com/conao3/leaner-ts-mode.el
 
 ;; This program is free software: you can redistribute it and/or modify

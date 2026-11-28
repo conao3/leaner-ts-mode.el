@@ -2,7 +2,6 @@
 
 ;; Copyright (C) 2026 Naoya Yamashita
 ;; Author: Naoya Yamashita <conao3@gmail.com>
-;; Assisted-by: Claude:claude-opus-5-5
 
 ;; This program is free software: you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published by

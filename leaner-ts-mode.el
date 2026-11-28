@@ -3,7 +3,6 @@
 ;; Copyright (C) 2026  Naoya Yamashita
 
 ;; Author: Naoya Yamashita <conao3@gmail.com>
-;; Assisted-by: Claude:claude-opus-5-5, Codex:gpt-6.1-sol
 ;; Version: 0.2.0
 ;; Keywords: languages
 ;; Package-Requires: ((emacs "30.1"))
