@@ -95,10 +95,10 @@ progress. The view has the sections of the VS Code infoview: =Tactic state=
 =Expected type=, =Messages= on the cursor line, and =All messages= of the
 file, nearest first.
 
-The screenshots use small sample proofs, Mathlib for the widget, the
-=modus-operandi= theme, and the infoview below the source window.
+The screenshots use small sample proofs, Mathlib for the widget, and the
+=modus-operandi= theme.
 
-#+html: <p align="center"><img src="docs/assets/infoview.png" alt="The infoview below a Lean proof, with two goals and the messages folded" width="836"></p>
+#+html: <p align="center"><img src="docs/assets/infoview.png" alt="The infoview beside a Lean proof, with two goals and the messages folded" width="836"></p>
 
 Move point onto a term to highlight the whole subexpression and see
 =expression : type= and its documentation through ElDoc; =RET= or =M-.=
