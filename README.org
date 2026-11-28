@@ -99,9 +99,14 @@ file, nearest first.
 
 Move point onto a term to highlight the whole subexpression and see
 =expression : type= and its documentation through ElDoc; =RET= or =M-.=
-visits its definition when Lean provides a location. Rest the mouse on a
-term to see the same in a popup. Terms in the popup open their own popups,
-and clicking one visits its definition. Each message shows its
+visits its definition when Lean provides a location.
+
+Rest the mouse on a term to see the same in a popup. Terms in the popup open
+their own popups, and clicking one visits its definition in the source window.
+
+#+html: <p align="center"><img src="docs/assets/infoview-hover.png" alt="A hover popup over the hypothesis p ∧ q, showing And p q : Prop and the documentation of And" width="880"></p>
+
+Each message shows its
 severity and a =File:line:column= button that jumps to the source. A
 suggestion from =exact?=, =simp?= and similar tactics shows an =[apply]=
 button that replaces the tactic in the source. =▶= expands a trace, and =s=
