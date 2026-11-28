@@ -4,7 +4,7 @@
 
 #+html: <p align="center"><strong>Lean 4 major mode for Emacs, powered by tree-sitter</strong></p>
 
-#+html: <p align="center"><a href="https://github.com/conao3/leaner-ts-mode.el/actions/workflows/ci.yml"><img src="https://github.com/conao3/leaner-ts-mode.el/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/leaner-ts-mode.el" alt="License: GPL-3.0"></a> <a href="leaner-ts-mode.el"><img src="https://img.shields.io/badge/Emacs-30.1%2B-7F5AB6" alt="Emacs 30.1+"></a> <a href="https://github.com/conao3/leaner-ts-mode.el/stargazers"><img src="https://img.shields.io/github/stars/conao3/leaner-ts-mode.el?style=flat" alt="GitHub stars"></a></p>
+#+html: <p align="center"><a href="https://github.com/conao3/leaner-ts-mode.el/actions/workflows/ci.yml"><img src="https://github.com/conao3/leaner-ts-mode.el/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/leaner-ts-mode.el" alt="License: GPL-3.0"></a> <a href="leaner-ts-mode.el"><img src="https://img.shields.io/badge/Emacs-30.1%2B-7F5AB6" alt="Emacs 30.1+"></a> <a href="https://elispore.conao3.com/?q=repo:conao3/leaner-ts-mode.el"><img src="https://img.shields.io/badge/elispore-leaner--ts--mode.el-c96442" alt="Elispore"></a> <a href="https://github.com/conao3/leaner-ts-mode.el/stargazers"><img src="https://img.shields.io/github/stars/conao3/leaner-ts-mode.el?style=flat" alt="GitHub stars"></a></p>
 
 #+html: <p align="center"><a href="#install">Install</a> | <a href="#usage">Usage</a> | <a href="#writing-proofs">Writing proofs</a> | <a href="#customize">Customize</a> | <a href="#contribution">Contribution</a> | <a href="#license">License</a></p>
 
@@ -41,10 +41,15 @@ input, and infoview do not load either client; starting a server is an
 explicit command.
 
 * Install
+leaner-ts-mode needs Emacs 30.1.  Install it from GitHub with [[https://github.com/conao3/leaf.el][leaf.el]]:
+
 #+begin_src emacs-lisp
-  (add-to-list 'load-path "/path/to/leaner-ts-mode.el")
-  (require 'leaner-ts-mode)
+  (leaf leaner-ts-mode
+    :vc (:url "https://github.com/conao3/leaner-ts-mode.el"))
 #+end_src
+
+The same works with =use-package= =:vc= or =package-vc-install=.  To use a
+local clone, add it to =load-path= and =(require 'leaner-ts-mode)=.
 
 Run =M-x leaner-ts-install-grammar= once, then open a =.lean= file. The command
 fetches the tested grammar commit =d3c99bdcfad217d289bc513c51e6f825fcf9484f=
