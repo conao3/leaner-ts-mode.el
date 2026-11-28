@@ -333,6 +333,10 @@
     (:equal (with-temp-buffer
               (leaner-ts--hover-insert '(:type (:text "Prop")))
               (buffer-string)) "Prop")
+    (:equal (with-temp-buffer
+              (insert-text-button "f" 'type 'leaner-ts-term)
+              (get-text-property 1 'mouse-face))
+            nil)
     (:equal (let ((leaner-ts-infoview-hover nil))
               (leaner-ts--hover-help-echo (selected-window) nil 1))
             "RET: definition; move point here for type and documentation")

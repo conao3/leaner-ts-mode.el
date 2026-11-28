@@ -229,6 +229,7 @@ The value is (MVARID KIND FVARID) with KIND `hypType' or `target'.")
 
 (define-button-type 'leaner-ts-term
   'face nil
+  'mouse-face nil
   'follow-link t
   'help-echo #'leaner-ts--hover-help-echo
   'action #'leaner-ts--info-definition)
