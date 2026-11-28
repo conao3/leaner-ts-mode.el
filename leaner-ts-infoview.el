@@ -633,7 +633,7 @@ goal, and inserts the widget at point.")
   (insert "\n"))
 
 (defun leaner-ts--insert-message (message value)
-  "Insert VALUE as the body of MESSAGE, which a trace search starts from."
+  "Insert VALUE as the body of MESSAGE for later trace searches."
   (let ((start (point))
         (leaner-ts--render-headings nil))
     (leaner-ts--insert-tagged value)
@@ -1205,7 +1205,7 @@ An empty QUERY shows the message as Lean reported it."
            (message "Lean trace search: %s" (plist-get error :message))))))))
 
 (defun leaner-ts--widget-rpc-method (source)
-  "Return the RPC method a `mk_rpc_widget%' JavaScript SOURCE calls, or nil."
+  "Return the RPC method called by a `mk_rpc_widget%' JavaScript SOURCE, or nil."
   (let ((name
          (if (string-match "=\"\\([^\"]+\\)\",[[:alnum:]_$]+='\\(?:true\\|false\\)'" source)
              (match-string 1 source)
