@@ -633,7 +633,7 @@ goal, and inserts the widget at point.")
   (insert "\n"))
 
 (defun leaner-ts--insert-message (message value)
-  "Insert VALUE as the body of MESSAGE for later trace searches."
+  "Insert VALUE as the body of MESSAGE and record MESSAGE on that text."
   (let ((start (point))
         (leaner-ts--render-headings nil))
     (leaner-ts--insert-tagged value)
