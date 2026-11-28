@@ -189,6 +189,14 @@ runs the infoview checks through both Eglot and lsp-mode.
 The CI matrix runs the same checks with Lean 4.35.0, Eglot 1.20 or newer, and
 the current lsp-mode.
 
+Releases run from GitHub Actions. The workflow bumps the version in
+=leaner-ts-mode.el=, =flake.nix= and the Loogle User-Agent, runs =make check=,
+pushes the commit with the tag =v<version>=, and creates the GitHub Release:
+
+#+begin_src shell
+  gh workflow run release.yml --ref master -f version_bump=patch
+#+end_src
+
 Indentation scenarios include the cases exercised by
 [[https://github.com/Julian/lean.nvim/blob/main/spec/indent_spec.lua][lean.nvim's indent tests]]:
 =where= fields, nested =by=, focus dots, branches, multiline types, and explicit

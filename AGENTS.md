@@ -37,6 +37,10 @@ builds it and exports `LEANER_TS_GRAMMAR_DIR`; CI installs it with
 the parser enabled. The grammar is loaded as `leanflat`, with the library
 name `libtree-sitter-leanflat` and the C entry point `tree_sitter_lean`.
 
+## Release
+
+Run `gh workflow run release.yml --ref master -f version_bump=patch` (or `minor`, `major`). The workflow writes the version to the `;; Version:` header of `leaner-ts-mode.el`, the package `version` in `flake.nix` and the User-Agent in `leaner-ts-search.el`, runs `make check`, pushes the commit and the tag `v<version>`, and creates the GitHub Release.
+
 ## Conventions
 
 - Prefix every symbol with `leaner-ts-` (the package name without `-mode`, as in `clojure-ts-mode`). Name each additional file `leaner-ts-<part>.el`.
