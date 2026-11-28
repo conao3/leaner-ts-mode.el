@@ -95,10 +95,10 @@ progress. The view has the sections of the VS Code infoview: =Tactic state=
 =Expected type=, =Messages= on the cursor line, and =All messages= of the
 file, nearest first.
 
-The screenshots use small sample proofs, Mathlib for the widget, and the
-=modus-operandi= theme.
+The screenshots use small sample proofs, Mathlib for the widget, the
+=modus-operandi= theme, and the infoview below the source window.
 
-#+html: <p align="center"><img src="docs/assets/infoview.png" alt="The infoview beside a Lean proof, with two goals and the messages on the cursor line" width="880"></p>
+#+html: <p align="center"><img src="docs/assets/infoview.png" alt="The infoview below a Lean proof, with two goals and the messages folded" width="836"></p>
 
 Move point onto a term to highlight the whole subexpression and see
 =expression : type= and its documentation through ElDoc; =RET= or =M-.=
@@ -107,7 +107,7 @@ visits its definition when Lean provides a location.
 Rest the mouse on a term to see the same in a popup. Terms in the popup open
 their own popups, and clicking one visits its definition in the source window.
 
-#+html: <p align="center"><img src="docs/assets/infoview-hover.png" alt="A hover popup over the hypothesis p ∧ q, showing And p q : Prop and the documentation of And" width="880"></p>
+#+html: <p align="center"><img src="docs/assets/infoview-hover.png" alt="A hover popup over the hypothesis p ∧ q, showing And p q : Prop and the documentation of And" width="836"></p>
 
 Each message shows its
 severity and a =File:line:column= button that jumps to the source. A
@@ -127,7 +127,7 @@ toggles its selection, =U= clears it, and moving in the source starts a new
 selection. A link such as =Generate conv= or a rewrite suggestion edits the
 source and selects the part to continue from.
 
-#+html: <p align="center"><img src="docs/assets/infoview-widget.png" alt="Mathlib's conv? panel with the subexpression (b + a) selected and its Generate conv link" width="880"></p>
+#+html: <p align="center"><img src="docs/assets/infoview-widget.png" alt="Mathlib's conv? panel with the subexpression (b + a) selected and its Generate conv link" width="836"></p>
 =TAB= moves between buttons.
 
 In the infoview, =g= refreshes, =f= freezes or resumes automatic updates,
