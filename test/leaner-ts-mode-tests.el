@@ -126,7 +126,13 @@
      (leaner-ts-test--buffer "namespace Scope\ndef first := 1\nend Scope\n"
        (goto-char (point-min)) (outline-next-heading)
        (list (line-number-at-pos) (funcall outline-level)))
-     '(2 2))))
+     '(2 2))
+    (:equal
+     (leaner-ts-test--buffer "namespace Scope\ndef first := 1\ndef second := 2\nend Scope\n"
+       (goto-char (point-max))
+       (list (progn (leaner-ts--outline-search nil nil t) (line-number-at-pos))
+             (progn (leaner-ts--outline-search nil nil t) (line-number-at-pos))))
+     '(3 2))))
 
 (cort-deftest leaner-ts-mode/font-lock
   '((:eq

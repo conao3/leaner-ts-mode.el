@@ -392,7 +392,9 @@ With negative ARG, move forward instead."
                  (if backward (reverse entries) entries))))
     (if entry
         (let ((pos (plist-get entry :head)))
-          (unless looking-at (goto-char pos) (end-of-line))
+          (cond (looking-at)
+                (backward (goto-char pos))
+                (t (goto-char pos) (end-of-line)))
           (set-match-data (list pos (save-excursion (goto-char pos) (line-end-position))))
           t)
       (when move (goto-char (or bound (if backward (point-min) (point-max)))))
