@@ -40,6 +40,11 @@ On Emacs 30, install a current Eglot from GNU ELPA. The editing mode, symbol
 input, and infoview do not load either client; starting a server is an
 explicit command.
 
+The name =leaner= is derived from =lean= (like =rustic= or =jsonian=) to
+keep =lean= easy to find via =M-x= while reflecting a leaner, Emacs-native
+design without colliding with existing Lean packages; =-ts-mode= follows
+Emacs's tree-sitter major mode convention.
+
 * Install
 leaner-ts-mode needs Emacs 30.1 and [[https://github.com/tumashu/posframe][posframe]] from GNU ELPA, which the
 package manager installs with it.  Install it from GitHub with [[https://github.com/conao3/leaf.el][leaf.el]]:
