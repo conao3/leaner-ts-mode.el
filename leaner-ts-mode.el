@@ -257,7 +257,7 @@
   "Return the current line with comments masked and literals neutralized."
   (let* ((beg (line-beginning-position))
          (end (line-end-position))
-         (code (buffer-substring-no-properties beg end))
+         (code (vconcat (buffer-substring-no-properties beg end)))
          (node (treesit-node-at beg 'leanflat)))
     (while (and (treesit-node-parent node)
                 (not (equal (treesit-node-type (treesit-node-parent node)) "source_file")))
@@ -270,7 +270,7 @@
                    below (- (min end (treesit-node-end node)) beg)
                    do (aset code index (if (member type '("string" "char")) ?x ?\s)))))
       (setq node (treesit-node-next-sibling node t)))
-    (string-trim-right code)))
+    (string-trim-right (concat code))))
 
 (defun leaner-ts--indent-column ()
   "Return a lexical indentation column for the current line."
