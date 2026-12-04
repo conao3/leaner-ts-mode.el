@@ -901,7 +901,7 @@ KEEP is passed to `leaner-ts--info-fetch'."
         leaner-ts--info-fetch-start nil leaner-ts--info-last-key nil))
 
 (defun leaner-ts--info-cleanup ()
-  "Stop timers, remove highlights and release RPC data of this infoview."
+  "Cancel this infoview's timers and release its RPC data and overlay."
   (leaner-ts--info-cancel-fetch)
   (when (timerp leaner-ts--info-timer) (cancel-timer leaner-ts--info-timer))
   (when (overlayp leaner-ts--info-highlight)
