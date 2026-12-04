@@ -145,8 +145,11 @@ displayed by their alternative text.")
   "LSP position associated with the displayed RPC data.")
 (defvar-local leaner-ts--info-last-key nil
   "Last requested source, modification tick, point and connection.")
+(defvar-local leaner-ts--info-render-key nil
+  "Source, modification tick, point and connection of the displayed data.")
 (defvar-local leaner-ts--info-serial 0
   "Generation number for rejecting stale asynchronous responses.")
+(put 'leaner-ts--info-serial 'permanent-local t)
 (defvar-local leaner-ts--info-timer nil
   "Idle timer for this infoview.")
 (defvar-local leaner-ts--info-update-timer nil
@@ -164,6 +167,8 @@ displayed by their alternative text.")
 
 (defvar-local leaner-ts--info-rendered nil
   "Text of the last rendering from the server, before local expansions.")
+(defvar-local leaner-ts--info-highlight nil
+  "Overlay highlighting the expression at point.")
 (defvar leaner-ts--render-info nil
   "Dynamically bound reference for the innermost rendered expression.")
 
@@ -717,28 +722,28 @@ The display options of the current infoview apply."
   (while (re-search-forward "\n\n\n+" nil t) (replace-match "\n\n"))
   (buffer-string))
 
-(defun leaner-ts--info-install (text session position)
-  "Install rendered TEXT backed by SESSION and POSITION, retaining view state."
+(defun leaner-ts--info-install (text session position key)
+  "Install rendered TEXT with SESSION, POSITION and KEY, retaining view state."
+  (save-restriction
+    (widen)
+    (leaner-ts--info-install-widened text session position key)))
+
+(defun leaner-ts--info-install-widened (text session position key)
+  "Install TEXT with SESSION, POSITION and KEY in the widened infoview."
   (let ((inhibit-read-only t)
         (old-point (point))
         (windows (mapcar (lambda (window) (list window (window-start window) (window-point window)))
                          (get-buffer-window-list (current-buffer) nil t))))
     (leaner-ts--rpc-close leaner-ts--info-session)
     (setq leaner-ts--info-session session leaner-ts--info-pending nil
-          leaner-ts--info-position position)
+          leaner-ts--info-position position leaner-ts--info-render-key key)
     (if (equal (buffer-substring-no-properties (point-min) (point-max))
                (substring-no-properties text))
         (with-silent-modifications
-          (remove-list-of-text-properties
-           (point-min) (point-max)
-           '(button category action follow-link help-echo mouse-face face
-                    leaner-ts-info leaner-ts-path leaner-ts-lazy leaner-ts-strict
-                    leaner-ts-edit leaner-ts-source leaner-ts-heading leaner-ts-message
-                    leaner-ts-location leaner-ts-pending leaner-ts-edit-link))
           (let ((pos 0))
             (while (< pos (length text))
               (let ((next (next-property-change pos text (length text))))
-                (add-text-properties (1+ pos) (1+ next) (text-properties-at pos text))
+                (set-text-properties (1+ pos) (1+ next) (text-properties-at pos text))
                 (setq pos next)))))
       (let ((folded (if (= (point-min) (point-max))
                         leaner-ts-infoview-folded-sections
@@ -768,11 +773,13 @@ The display options of the current infoview apply."
 (defun leaner-ts--info-fetch (buffer source position key &optional keep)
   "Fetch the data for BUFFER at SOURCE's POSITION using request KEY.
 With KEEP, leave the displayed view and its session in place when the
-new rendering has the same text as the last one."
+new rendering has the same source context and text as the last one."
+  (with-current-buffer source
+    (add-hook 'kill-buffer-hook #'leaner-ts--info-source-killed nil t))
   (let* ((serial (with-current-buffer buffer
-                   (unless (equal (plist-get position :position) leaner-ts--info-selection-position)
+                   (unless (equal position leaner-ts--info-selection-position)
                      (setq leaner-ts--info-selection nil
-                           leaner-ts--info-selection-position (plist-get position :position)))
+                           leaner-ts--info-selection-position position))
                    (setq leaner-ts--info-fetch-start (float-time))
                    (cl-incf leaner-ts--info-serial)))
          (tick (buffer-chars-modified-tick source))
@@ -824,12 +831,13 @@ new rendering has the same text as the last one."
                                                       goals term diagnostics line
                                                       (plist-get widgets :widgets))))
                                            (if (and keep leaner-ts--info-session
+                                                    (equal key leaner-ts--info-render-key)
                                                     (equal (substring-no-properties text)
                                                            leaner-ts--info-rendered))
                                                (progn (leaner-ts--rpc-close session)
                                                       (setq leaner-ts--info-pending nil))
                                              (setq leaner-ts--info-rendered (substring-no-properties text))
-                                             (leaner-ts--info-install text session position)
+                                             (leaner-ts--info-install text session position key)
                                              (leaner-ts--info-load-pending))))
                                        (leaner-ts--info-fetch-finished buffer serial))))
                                 (leaner-ts--rpc-call
@@ -859,36 +867,81 @@ KEEP is passed to `leaner-ts--info-fetch'."
         (condition-case error
             (with-current-buffer source
               (save-excursion
-                (goto-char source-point)
-                (let* ((connection (leaner-ts-lsp-current))
-                       (key (list source (buffer-chars-modified-tick) (point) connection)))
-                  (unless (and (not force)
-                               (with-current-buffer buffer (equal key leaner-ts--info-last-key)))
-                    (leaner-ts--info-fetch buffer source (leaner-ts-lsp-position) key keep)))))
+                (save-restriction
+                  (widen)
+                  (goto-char source-point)
+                  (let* ((connection (leaner-ts-lsp-current))
+                         (key (list source (buffer-chars-modified-tick) (point) connection)))
+                    (unless (and (not force)
+                                 (with-current-buffer buffer (equal key leaner-ts--info-last-key)))
+                      (leaner-ts--info-fetch buffer source (leaner-ts-lsp-position) key keep))))))
           (user-error (setq header-line-format (error-message-string error))))))))
 
 (defun leaner-ts--info-idle (buffer)
   "Refresh BUFFER from its idle timer."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (if (and leaner-ts--info-source (marker-buffer leaner-ts--info-source))
-          (leaner-ts--info-refresh)
+      (cond
+       ((not (and leaner-ts--info-source (marker-buffer leaner-ts--info-source)))
         (setq header-line-format "Lean source buffer closed")
-        (leaner-ts--info-cleanup)))))
+        (leaner-ts--info-cleanup))
+       ((get-buffer-window buffer t) (leaner-ts--info-refresh))
+       (t (leaner-ts--info-cleanup))))))
 
 (defun leaner-ts--info-revert (&rest _)
   "Refresh the current infoview explicitly."
   (leaner-ts--info-refresh t))
 
-(defun leaner-ts--info-cleanup ()
-  "Stop timers and release RPC data owned by the current infoview."
+(defun leaner-ts--info-cancel-fetch ()
+  "Invalidate in-flight responses and release any unfinished RPC session."
   (cl-incf leaner-ts--info-serial)
-  (when (timerp leaner-ts--info-timer) (cancel-timer leaner-ts--info-timer))
   (when (timerp leaner-ts--info-update-timer) (cancel-timer leaner-ts--info-update-timer))
   (leaner-ts--rpc-close leaner-ts--info-pending)
+  (setq leaner-ts--info-pending nil leaner-ts--info-update-timer nil
+        leaner-ts--info-fetch-start nil leaner-ts--info-last-key nil))
+
+(defun leaner-ts--info-cleanup ()
+  "Stop timers, remove highlights and release RPC data of this infoview."
+  (leaner-ts--info-cancel-fetch)
+  (when (timerp leaner-ts--info-timer) (cancel-timer leaner-ts--info-timer))
+  (when (overlayp leaner-ts--info-highlight)
+    (delete-overlay leaner-ts--info-highlight))
   (leaner-ts--rpc-close leaner-ts--info-session)
-  (setq leaner-ts--info-timer nil leaner-ts--info-pending nil leaner-ts--info-session nil)
-  (when leaner-ts--info-source (set-marker leaner-ts--info-source nil)))
+  (setq leaner-ts--info-timer nil leaner-ts--info-session nil
+        leaner-ts--info-render-key nil leaner-ts--info-position nil))
+
+(defun leaner-ts--info-start-timer ()
+  "Start the current infoview's idle timer if its source is live."
+  (when (and (not (timerp leaner-ts--info-timer))
+             leaner-ts--info-source (marker-buffer leaner-ts--info-source))
+    (setq leaner-ts--info-timer
+          (run-with-idle-timer leaner-ts-infoview-delay t #'leaner-ts--info-idle (current-buffer)))))
+
+(defun leaner-ts--info-window-changed (window)
+  "Resume polling when WINDOW displays this infoview again."
+  (when (eq (window-buffer window) (current-buffer))
+    (leaner-ts--info-start-timer)))
+
+(defun leaner-ts--info-windows-changed (_frame)
+  "Schedule cleanup for active infoviews that lost their last window."
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (and leaner-ts--info-timer (not leaner-ts--info-update-timer)
+                 (not (get-buffer-window buffer t)))
+        (setq leaner-ts--info-update-timer
+              (run-at-time 0 nil #'leaner-ts--info-update buffer))))))
+
+(add-hook 'window-buffer-change-functions #'leaner-ts--info-windows-changed)
+
+(defun leaner-ts--info-source-killed ()
+  "Release any infoviews that still follow the buffer being killed."
+  (let ((source (current-buffer)))
+    (dolist (buffer (buffer-list))
+      (with-current-buffer buffer
+        (when (and leaner-ts--info-source (eq source (marker-buffer leaner-ts--info-source)))
+          (leaner-ts--info-cleanup)
+          (set-marker leaner-ts--info-source nil)
+          (setq header-line-format "Lean source buffer closed"))))))
 
 (defun leaner-ts--info-headings ()
   "Return the start positions of the outline headings in this infoview."
@@ -990,9 +1043,6 @@ recorded in `leaner-ts--info-folded'."
         (setq end (1+ end)))
       (cons start end))))
 
-(defvar-local leaner-ts--info-highlight nil
-  "Overlay highlighting the expression at point.")
-
 (defun leaner-ts--info-highlight-term ()
   "Highlight the innermost expression at point."
   (if-let* ((span (leaner-ts--info-term-span)))
@@ -1030,6 +1080,8 @@ recorded in `leaner-ts--info-folded'."
   (visual-line-mode 1)
   (add-hook 'eldoc-documentation-functions #'leaner-ts--info-eldoc nil t)
   (eldoc-mode 1)
+  (add-hook 'window-buffer-change-functions #'leaner-ts--info-window-changed nil t)
+  (add-hook 'change-major-mode-hook #'leaner-ts--info-cleanup nil t)
   (add-hook 'kill-buffer-hook #'leaner-ts--info-cleanup nil t))
 
 ;;;###autoload
@@ -1039,8 +1091,9 @@ recorded in `leaner-ts--info-folded'."
   (unless (derived-mode-p 'leaner-ts-infoview-mode)
     (setq leaner-ts-infoview-freeze-mode nil)
     (user-error "Freeze is available in a Lean infoview buffer"))
-  (cl-incf leaner-ts--info-serial)
-  (unless leaner-ts-infoview-freeze-mode (leaner-ts--info-refresh t)))
+  (if leaner-ts-infoview-freeze-mode
+      (leaner-ts--info-cancel-fetch)
+    (leaner-ts--info-refresh t)))
 
 (defun leaner-ts--info-create (source pinned name)
   "Create an infoview for SOURCE with PINNED state and buffer NAME."
@@ -1049,12 +1102,11 @@ recorded in `leaner-ts--info-folded'."
       (unless (derived-mode-p 'leaner-ts-infoview-mode) (leaner-ts-infoview-mode))
       (when leaner-ts--info-source (set-marker leaner-ts--info-source nil))
       (setq leaner-ts--info-source (copy-marker source)
-            leaner-ts--info-pinned pinned)
-      (unless (timerp leaner-ts--info-timer)
-        (setq leaner-ts--info-timer
-              (run-with-idle-timer leaner-ts-infoview-delay t #'leaner-ts--info-idle buffer)))
-      (leaner-ts--info-refresh t))
-    (display-buffer buffer leaner-ts-infoview-display-action)
+            leaner-ts--info-pinned pinned))
+    (when (display-buffer buffer leaner-ts-infoview-display-action)
+      (with-current-buffer buffer
+        (leaner-ts--info-start-timer)
+        (leaner-ts--info-refresh t)))
     buffer))
 
 ;;;###autoload
@@ -1674,22 +1726,34 @@ An empty QUERY shows the message as Lean reported it."
                    (funcall call method)))
                failed))))))))
 
+(defun leaner-ts--info-render-source ()
+  "Return the live source of the displayed infoview data."
+  (let ((source (car leaner-ts--info-render-key)))
+    (unless (buffer-live-p source)
+      (user-error "Refresh the infoview to see current Lean results"))
+    source))
+
 (defun leaner-ts--info-apply-text-edits (edits)
-  "Apply the LSP text EDITS to the source buffer of this infoview."
-  (let ((source (and leaner-ts--info-source (marker-buffer leaner-ts--info-source))))
-    (unless source (user-error "The Lean source buffer has been closed"))
+  "Apply the LSP text EDITS to the source of the displayed infoview data."
+  (let ((source (leaner-ts--info-render-source))
+        (tick (nth 1 leaner-ts--info-render-key)))
     (with-current-buffer source
-      (let ((regions (mapcar (lambda (edit)
-                               (let ((range (plist-get edit :range)))
-                                 (list (leaner-ts-lsp-position-to-point (plist-get range :start))
-                                       (leaner-ts-lsp-position-to-point (plist-get range :end))
-                                       (plist-get edit :newText))))
-                             edits)))
-        (dolist (region (sort regions (lambda (a b) (> (car a) (car b)))))
-          (save-excursion
-            (delete-region (nth 0 region) (nth 1 region))
-            (goto-char (nth 0 region))
-            (insert (nth 2 region))))))
+      (unless (= tick (buffer-chars-modified-tick))
+        (user-error "Lean source changed since the infoview last refreshed"))
+      (save-excursion
+        (save-restriction
+          (widen)
+          (let ((regions (mapcar (lambda (edit)
+                                   (let ((range (plist-get edit :range)))
+                                     (list (leaner-ts-lsp-position-to-point (plist-get range :start))
+                                           (leaner-ts-lsp-position-to-point (plist-get range :end))
+                                           (plist-get edit :newText))))
+                                 edits)))
+            (atomic-change-group
+              (dolist (region (nreverse (sort regions (lambda (a b) (< (car a) (car b))))))
+                (delete-region (nth 0 region) (nth 1 region))
+                (goto-char (nth 0 region))
+                (insert (nth 2 region))))))))
     source))
 
 (defun leaner-ts--info-apply-edit-link (button)
@@ -1701,8 +1765,10 @@ An empty QUERY shows the message as Lean reported it."
          (window (get-buffer-window source)))
     (if window (select-window window) (pop-to-buffer source))
     (when selection
-      (goto-char (leaner-ts-lsp-position-to-point (plist-get selection :start)))
-      (let ((end (leaner-ts-lsp-position-to-point (plist-get selection :end))))
+      (let ((start (leaner-ts-lsp-position-to-point (plist-get selection :start)))
+            (end (leaner-ts-lsp-position-to-point (plist-get selection :end))))
+        (unless (<= (point-min) start end (point-max)) (widen))
+        (goto-char start)
         (unless (= end (point)) (push-mark end t t))))))
 
 (defun leaner-ts-infoview-select ()
@@ -1710,6 +1776,9 @@ An empty QUERY shows the message as Lean reported it."
   (interactive)
   (let ((location (get-text-property (point) 'leaner-ts-location)))
     (unless location (user-error "Move point to a subexpression of a goal"))
+    (unless (equal leaner-ts--info-selection-position leaner-ts--info-position)
+      (setq leaner-ts--info-selection nil
+            leaner-ts--info-selection-position leaner-ts--info-position))
     (let ((goals (leaner-ts--goals-location location)))
       (setq leaner-ts--info-selection
             (if (member goals leaner-ts--info-selection)
@@ -1732,26 +1801,19 @@ An empty QUERY shows the message as Lean reported it."
 (defun leaner-ts--info-apply-edit (button)
   "Apply the source edit carried by BUTTON."
   (let* ((edit (button-get button 'leaner-ts-edit))
-         (source (and leaner-ts--info-source (marker-buffer leaner-ts--info-source)))
-         (range (plist-get edit :range)))
-    (unless source (user-error "The Lean source buffer has been closed"))
-    (with-current-buffer source
-      (let ((start (leaner-ts-lsp-position-to-point (plist-get range :start)))
-            (end (leaner-ts-lsp-position-to-point (plist-get range :end))))
-        (save-excursion
-          (goto-char start)
-          (delete-region start end)
-          (insert (plist-get edit :text)))))
+         (source (leaner-ts--info-apply-text-edits
+                  (list (list :range (plist-get edit :range) :newText (plist-get edit :text))))))
     (when-let* ((window (get-buffer-window source)))
       (select-window window))))
 
 (defun leaner-ts--info-visit-source (button)
   "Move to the source position of the message carried by BUTTON."
-  (let ((source (and leaner-ts--info-source (marker-buffer leaner-ts--info-source)))
+  (let ((source (leaner-ts--info-render-source))
         (start (button-get button 'leaner-ts-source)))
-    (unless source (user-error "The Lean source buffer has been closed"))
     (pop-to-buffer source)
-    (goto-char (leaner-ts-lsp-position-to-point start))))
+    (let ((position (leaner-ts-lsp-position-to-point start)))
+      (unless (<= (point-min) position (point-max)) (widen))
+      (goto-char position))))
 
 (defun leaner-ts-infoview-toggle-option (option)
   "Toggle the display OPTION in this infoview and redraw it."
@@ -1770,19 +1832,23 @@ An empty QUERY shows the message as Lean reported it."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (setq leaner-ts--info-update-timer nil)
-      (if (and leaner-ts--info-fetch-start (< (- (float-time) leaner-ts--info-fetch-start) 10))
-          (setq leaner-ts--info-update-timer
-                (run-with-timer leaner-ts-infoview-delay nil #'leaner-ts--info-update buffer))
+      (cond
+       ((not (get-buffer-window buffer t)) (leaner-ts--info-cleanup))
+       ((and leaner-ts--info-fetch-start (< (- (float-time) leaner-ts--info-fetch-start) 10))
+        (setq leaner-ts--info-update-timer
+              (run-with-timer leaner-ts-infoview-delay nil #'leaner-ts--info-update buffer)))
+       (t
         (setq leaner-ts--info-last-key nil)
         (if (and leaner-ts--info-source (marker-buffer leaner-ts--info-source))
             (leaner-ts--info-refresh nil t)
-          (leaner-ts--info-idle buffer))))))
+          (leaner-ts--info-idle buffer)))))))
 
 (defun leaner-ts--info-source-updated (source)
   "Refresh the infoviews of SOURCE after the server reported new results."
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer
       (when (and (derived-mode-p 'leaner-ts-infoview-mode)
+                 (get-buffer-window buffer t)
                  leaner-ts--info-source (eq (marker-buffer leaner-ts--info-source) source)
                  (not leaner-ts-infoview-freeze-mode))
         (when (timerp leaner-ts--info-update-timer) (cancel-timer leaner-ts--info-update-timer))

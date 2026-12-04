@@ -212,7 +212,7 @@
                     (with-current-buffer source (insert "by\n  conv?\n"))
                     (with-temp-buffer
                       (leaner-ts-infoview-mode)
-                      (setq leaner-ts--info-source (with-current-buffer source (point-min-marker)))
+                      (setq leaner-ts--info-render-key (list source (buffer-chars-modified-tick source)))
                       (let ((inhibit-read-only t))
                         (leaner-ts--insert-html
                          '(:component ["1" "default"
@@ -257,12 +257,47 @@
                     (with-current-buffer source (insert "  exact?\n"))
                     (with-temp-buffer
                       (leaner-ts-infoview-mode)
-                      (setq leaner-ts--info-source (with-current-buffer source (point-min-marker)))
+                      (setq leaner-ts--info-render-key (list source (buffer-chars-modified-tick source)))
                       (let ((inhibit-read-only t)) (leaner-ts--insert-tagged leaner-ts-test--try-this))
                       (leaner-ts--info-apply-edit (button-at (point-min))))
                     (with-current-buffer source (buffer-string)))
                 (kill-buffer source)))
             "  exact rfl\n")))
+
+(cort-deftest leaner-ts-mode/infoview-edit-source
+  '((:equal
+     (with-temp-buffer
+       (let ((next-source (point-min-marker)))
+         (insert "untouched")
+         (with-temp-buffer
+           (insert "日本語 𝔸x\n  exact?\n")
+           (narrow-to-region (line-beginning-position) (point-max))
+           (let ((source (current-buffer))
+                 (edit '(:range (:start (:line 0 :character 6) :end (:line 0 :character 7))
+                         :newText "α")))
+             (with-temp-buffer
+               (setq leaner-ts--info-source next-source
+                     leaner-ts--info-render-key (list source (buffer-chars-modified-tick source)))
+               (leaner-ts--info-apply-text-edits (list edit))
+               (list (condition-case nil
+                         (leaner-ts--info-apply-text-edits (list edit))
+                       (user-error 'stale))
+                     (with-current-buffer source
+                       (list (buffer-narrowed-p) (save-restriction (widen) (buffer-string))))
+                     (with-current-buffer (marker-buffer next-source) (buffer-string))))))))
+     '(stale (t "日本語 𝔸α\n  exact?\n") "untouched"))
+    (:equal
+     (with-temp-buffer
+       (insert "x")
+       (let ((key (list (current-buffer) (buffer-chars-modified-tick)))
+             (at-start '(:start (:line 0 :character 0) :end (:line 0 :character 0))))
+         (with-temp-buffer
+           (setq leaner-ts--info-render-key key)
+           (with-current-buffer
+               (leaner-ts--info-apply-text-edits
+                (list (list :range at-start :newText "a") (list :range at-start :newText "b")))
+             (buffer-string)))))
+     "abx")))
 
 (cort-deftest leaner-ts-mode/lsp-positions
   '((:equal (with-temp-buffer
@@ -315,6 +350,87 @@
                    (ignore-errors (leaner-ts--info-refresh t))
                    (eq (marker-buffer leaner-ts--info-source) source)))
              (kill-buffer source))) t)))
+
+(cort-deftest leaner-ts-mode/infoview-lifecycle
+  '((:equal
+     (with-temp-buffer
+       (let ((source (point-min-marker)))
+         (with-temp-buffer
+           (leaner-ts-infoview-mode)
+           (let* ((info (current-buffer))
+                  (keepalive (run-at-time 60 nil #'ignore))
+                  (session (leaner-ts--make-session :timer keepalive))
+                  (pending (leaner-ts--make-session))
+                  (update (run-at-time 60 nil #'ignore))
+                  (highlight (make-overlay 1 1)))
+             (save-window-excursion
+               (delete-other-windows)
+               (let ((one (split-window-vertically))
+                     (two (split-window-horizontally)))
+                 (set-window-buffer one info)
+                 (set-window-buffer two info)
+                 (setq leaner-ts--info-source source
+                       leaner-ts--info-session session
+                       leaner-ts--info-pending pending
+                       leaner-ts--info-update-timer update
+                       leaner-ts--info-fetch-start (float-time)
+                       leaner-ts--info-highlight highlight)
+                 (leaner-ts--info-start-timer)
+                 (let ((idle leaner-ts--info-timer))
+                   (leaner-ts-infoview-freeze-mode 1)
+                   (delete-window one)
+                   (leaner-ts--info-idle info)
+                   (let ((still-visible (eq session leaner-ts--info-session)))
+                     (delete-window two)
+                     (leaner-ts--info-idle info)
+                     (list still-visible
+                           (leaner-ts--session-closed pending)
+                           (leaner-ts--session-closed session)
+                           (not (or leaner-ts--info-timer leaner-ts--info-update-timer
+                                    leaner-ts--info-fetch-start leaner-ts--info-session
+                                    leaner-ts--info-pending (overlay-buffer highlight)
+                                    (memq idle timer-idle-list)
+                                    (memq keepalive timer-list)
+                                    (memq update timer-list))))))))))))
+     '(t t t t))
+    (:eq
+     (with-temp-buffer
+       (leaner-ts-infoview-mode)
+       (let ((session (leaner-ts--make-session)))
+         (setq leaner-ts--info-session session leaner-ts--info-serial 1)
+         (fundamental-mode)
+         (leaner-ts-infoview-mode)
+         (and (leaner-ts--session-closed session) (> leaner-ts--info-serial 1))))
+     t)
+    (:equal
+     (with-temp-buffer
+       (let ((source (generate-new-buffer " *lean source*"))
+             (session (leaner-ts--make-session)))
+         (unwind-protect
+             (progn
+               (leaner-ts-infoview-mode)
+               (with-current-buffer source
+                 (add-hook 'kill-buffer-hook #'leaner-ts--info-source-killed nil t))
+               (setq leaner-ts--info-source (with-current-buffer source (point-min-marker))
+                     leaner-ts--info-session session)
+               (leaner-ts--info-start-timer)
+               (leaner-ts-infoview-freeze-mode 1)
+               (kill-buffer source)
+               (list (marker-buffer leaner-ts--info-source) leaner-ts--info-timer
+                     leaner-ts--info-session (leaner-ts--session-closed session)))
+           (when (buffer-live-p source) (kill-buffer source)))))
+     '(nil nil nil t))
+    (:equal
+     (with-temp-buffer
+       (leaner-ts-infoview-mode)
+       (let ((inhibit-read-only t))
+         (insert (propertize "ab" 'display "old")))
+       (narrow-to-region 2 3)
+       (leaner-ts--info-install (propertize "ab" 'face 'bold) nil nil nil)
+       (list (buffer-narrowed-p)
+             (get-text-property (point-min) 'display)
+             (get-text-property (point-min) 'face)))
+     '(t nil bold))))
 
 (defun leaner-ts-test--hover-text ()
   "Return the popup text of a term, and whether its parts keep references."
