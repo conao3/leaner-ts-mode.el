@@ -1549,42 +1549,32 @@ it and its term."
     (list (if (eq (char-before start) ?\s) (1- start) start)
           (if (eq (char-after end) ?\n) (1+ end) end))))
 
+(defun leaner-ts--info-replace-trace-button (start end children)
+  "Replace the button from START to END with CHILDREN in the same message."
+  (let ((inhibit-read-only t))
+    (save-excursion
+      (save-restriction
+        (widen)
+        (let ((message (get-text-property start 'leaner-ts-message)))
+          (delete-region start end)
+          (goto-char start)
+          (mapc #'leaner-ts--insert-tagged children)
+          (when message
+            (put-text-property start (point) 'leaner-ts-message message)))))))
+
 (defun leaner-ts--info-expand-trace (button)
   "Expand the trace represented by BUTTON."
-  (if (button-get button 'leaner-ts-strict)
-      (let ((inhibit-read-only t)
-            (children (button-get button 'leaner-ts-strict)))
-        (pcase-let ((`(,start ,end) (leaner-ts--info-trace-button-region button)))
-          (save-excursion
-            (delete-region start end)
-            (goto-char start)
-            (mapc #'leaner-ts--insert-tagged children))))
+  (if-let* ((children (button-get button 'leaner-ts-strict)))
+      (pcase-let ((`(,start ,end) (leaner-ts--info-trace-button-region button)))
+        (leaner-ts--info-replace-trace-button start end children))
     (leaner-ts--info-expand-lazy-trace button)))
 
 (defun leaner-ts--info-expand-lazy-trace (button)
   "Expand the lazy trace represented by BUTTON."
-  (let* ((buffer (current-buffer))
-         (region (leaner-ts--info-trace-button-region button))
-         (start (copy-marker (car region)))
-         (end (copy-marker (cadr region) t))
-         (session leaner-ts--info-session))
-    (leaner-ts--rpc-call
-     session leaner-ts--info-position "Lean.Widget.lazyTraceChildrenToInteractive"
-     (button-get button 'leaner-ts-lazy)
-     (lambda (children)
-       (unwind-protect
-           (when (and (buffer-live-p buffer)
-                      (with-current-buffer buffer (eq session leaner-ts--info-session)))
-             (with-current-buffer buffer
-               (let ((inhibit-read-only t))
-                 (save-excursion
-                   (delete-region start end) (goto-char start)
-                   (mapc #'leaner-ts--insert-tagged children)))))
-         (set-marker start nil) (set-marker end nil)))
-     (lambda (error)
-       (leaner-ts--info-rpc-error buffer error)
-       (set-marker start nil) (set-marker end nil)
-       (message "Lean trace: %s" (plist-get error :message))))))
+  (pcase-let ((`(,start ,end) (leaner-ts--info-trace-button-region button)))
+    (leaner-ts--info-trace-rpc
+     start end "Lean.Widget.lazyTraceChildrenToInteractive" (button-get button 'leaner-ts-lazy)
+     #'leaner-ts--info-replace-trace-button "trace")))
 
 (defun leaner-ts--info-message-bounds ()
   "Return the message at point and the region of its body."
@@ -1604,6 +1594,43 @@ it and its term."
       (goto-char start)
       (leaner-ts--insert-message message value))))
 
+(defun leaner-ts--info-trace-rpc (start end method params render label)
+  "Call METHOD with PARAMS and RENDER its reply between START and END.
+Use LABEL in an error message.  Ignore replies for replaced text or
+superseded requests."
+  (let ((buffer (current-buffer))
+        (session leaner-ts--info-session)
+        (beginning (copy-marker start))
+        (limit (copy-marker end t)))
+    (unless session (user-error "Refresh the infoview before using a trace"))
+    (with-silent-modifications
+      (put-text-property start (1+ start) 'leaner-ts-trace-request beginning))
+    (cl-labels
+        ((finish (action)
+           (unwind-protect
+               (when (buffer-live-p buffer)
+                 (with-current-buffer buffer
+                   (save-restriction
+                     (widen)
+                     (let ((pos (marker-position beginning)))
+                       (when (and (eq session leaner-ts--info-session)
+                                  (eq (get-text-property pos 'leaner-ts-trace-request) beginning))
+                         (with-silent-modifications
+                           (remove-text-properties pos (1+ pos) '(leaner-ts-trace-request nil)))
+                         (funcall action pos (marker-position limit))
+                         t)))))
+             (set-marker beginning nil)
+             (set-marker limit nil))))
+      (leaner-ts--rpc-call
+       session leaner-ts--info-position method params
+       (lambda (result)
+         (unless (finish (lambda (beg end) (funcall render beg end result)))
+           (leaner-ts--rpc-release-value session result)))
+       (lambda (error)
+         (finish (lambda (_beg _end)
+                   (leaner-ts--info-rpc-error buffer error)
+                   (message "Lean %s: %s" label (plist-get error :message)))))))))
+
 (defun leaner-ts-infoview-search-trace (query)
   "Highlight QUERY in the message at point and expand the traces containing it.
 An empty QUERY shows the message as Lean reported it."
@@ -1612,23 +1639,10 @@ An empty QUERY shows the message as Lean reported it."
                                            (user-error "Move point to a Lean message"))))
     (if (string-empty-p query)
         (leaner-ts--info-replace-message message start end message)
-      (let ((buffer (current-buffer))
-            (session leaner-ts--info-session)
-            (start (copy-marker start))
-            (end (copy-marker end t)))
-        (leaner-ts--rpc-call
-         session leaner-ts--info-position "Lean.Widget.highlightMatches"
-         (list :query query :msg message)
-         (lambda (highlighted)
-           (when (and (buffer-live-p buffer)
-                      (with-current-buffer buffer (eq session leaner-ts--info-session)))
-             (with-current-buffer buffer
-               (leaner-ts--info-replace-message message start end highlighted)))
-           (set-marker start nil) (set-marker end nil))
-         (lambda (error)
-           (leaner-ts--info-rpc-error buffer error)
-           (set-marker start nil) (set-marker end nil)
-           (message "Lean trace search: %s" (plist-get error :message))))))))
+      (leaner-ts--info-trace-rpc
+       start end "Lean.Widget.highlightMatches" (list :query query :msg message)
+       (lambda (beg end value) (leaner-ts--info-replace-message message beg end value))
+       "trace search"))))
 
 (defun leaner-ts--widget-rpc-method (source)
   "Return the RPC method called by a `mk_rpc_widget%' JavaScript SOURCE, or nil."

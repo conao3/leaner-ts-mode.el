@@ -144,17 +144,58 @@
               (list (buffer-string) (get-text-property 3 'face)))
             '("a match" leaner-ts-infoview-match))
     (:equal (with-temp-buffer
-              (let ((inhibit-read-only t))
-                (leaner-ts--insert-tagged
-                 '(:tag [(:trace (:indent 0 :cls "C" :collapsed t :msg (:text "root")
-                                  :children (:strict [(:tag [(:trace (:indent 1 :cls "D" :collapsed nil
-                                                                      :msg (:text "child") :children (:strict [])))
-                                                             (:text "")])])))
-                         (:text "")]))
-                (let ((collapsed (buffer-string)))
+              (let ((message '(:tag [(:trace (:indent 0 :cls "C" :collapsed t :msg (:text "root")
+                                              :children (:strict [(:tag [(:trace (:indent 1 :cls "D" :collapsed nil
+                                                                                  :msg (:text "child") :children (:strict [])))
+                                                                         (:text "")])])))
+                                     (:text "")])))
+                (leaner-ts--insert-message message message)
+                (let ((collapsed (buffer-substring-no-properties (point-min) (point-max))))
                   (leaner-ts--info-expand-trace (button-at (text-property-not-all (point-min) (point-max) 'leaner-ts-strict nil)))
-                  (list collapsed (buffer-string)))))
-            '("[C] root ▶\n" "[C] root\n  [D] child\n"))))
+                  (goto-char (point-min))
+                  (search-forward "child")
+                  (pcase-let ((`(,value ,start ,end) (leaner-ts--info-message-bounds)))
+                    (list collapsed (buffer-substring-no-properties (point-min) (point-max))
+                          (and (eq value message) (= start (point-min)) (= end (point-max))))))))
+            '("[C] root ▶\n" "[C] root\n  [D] child\n" t))))
+
+(cort-deftest leaner-ts-mode/infoview-trace-search-order
+  '((:equal
+     (with-temp-buffer
+       (leaner-ts--insert-message '(:text "original") '(:text "original"))
+       (goto-char (point-min))
+       (let ((leaner-ts--info-session (leaner-ts--make-session))
+             callbacks)
+         (cl-letf (((symbol-function 'leaner-ts--rpc-call)
+                    (lambda (_session _position _method _params success _failure)
+                      (push success callbacks))))
+           (leaner-ts-infoview-search-trace "first")
+           (leaner-ts-infoview-search-trace "second")
+           (funcall (nth 0 callbacks) '(:text "second"))
+           (funcall (nth 1 callbacks) '(:text "first"))
+           (let ((last-search (buffer-string)))
+             (leaner-ts-infoview-search-trace "third")
+             (leaner-ts-infoview-search-trace "")
+             (funcall (car callbacks) '(:text "third"))
+             (list last-search (buffer-string))))))
+     '("second" "original"))
+    (:equal
+     (with-temp-buffer
+       (let ((message '(:tag [(:trace (:cls "C" :msg (:text "root") :children (:lazy (:p "1"))))
+                              (:text "")]))
+             (leaner-ts--info-session (leaner-ts--make-session))
+             callback)
+         (leaner-ts--insert-message message message)
+         (goto-char (point-min))
+         (cl-letf (((symbol-function 'leaner-ts--rpc-call)
+                    (lambda (_session _position _method _params success _failure)
+                      (setq callback success))))
+           (leaner-ts--info-expand-trace
+            (button-at (text-property-not-all (point-min) (point-max) 'leaner-ts-lazy nil)))
+           (leaner-ts-infoview-search-trace "")
+           (funcall callback [(:text "late children")]))
+         (buffer-substring-no-properties (point-min) (point-max))))
+     "[C] root ▶\n")))
 
 (defconst leaner-ts-test--html-panel
   '(:id "ProofWidgets.HtmlDisplayPanel" :javascriptHash "1"
