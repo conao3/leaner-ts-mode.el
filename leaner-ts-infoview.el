@@ -1873,14 +1873,15 @@ An empty QUERY shows the message as Lean reported it."
 
 (defun leaner-ts-eldoc-goal (callback &rest _)
   "Pass a one-line goal at the source position to CALLBACK."
-  (let ((connection (leaner-ts-lsp-current))
-        (position (leaner-ts-lsp-position)))
-    (leaner-ts-lsp-request-async
-     connection :$/lean/plainGoal position
-     (lambda (goal)
-       (funcall callback (car (split-string (or (plist-get goal :rendered) "") "\n" t))))
-     (lambda (_error) (funcall callback nil)))
-    t))
+  (when-let* ((connection (run-hook-with-args-until-success 'leaner-ts-lsp-connection-functions))
+              ((leaner-ts-lsp-live-p connection)))
+    (let ((position (leaner-ts-lsp-position)))
+      (leaner-ts-lsp-request-async
+       connection :$/lean/plainGoal position
+       (lambda (goal)
+         (funcall callback (car (split-string (or (plist-get goal :rendered) "") "\n" t))))
+       (lambda (_error) (funcall callback nil)))
+      t)))
 
 (provide 'leaner-ts-infoview)
 

@@ -538,4 +538,98 @@
             '("Natural numbers.\n\nSpecial-cased by the kernel and the compiler (GMP); Nat is fast.\n\n* one more\n* two\n\nexample : 1 = 1 := rfl\n  indented"
               leaner-ts-infoview-code t))))
 
+(cort-deftest leaner-ts-features/module-capf-no-project
+  '((:eq
+     (let ((dir (make-temp-file "leaner-ts-no-project-" t)))
+       (unwind-protect
+           (with-temp-buffer
+             (setq default-directory (file-name-as-directory dir))
+             (insert "import Ma")
+             (cl-letf (((symbol-function 'read-directory-name)
+                        (lambda (&rest _) (error "Unexpected directory prompt")))
+                       ((symbol-function 'read-file-name)
+                        (lambda (&rest _) (error "Unexpected file prompt")))
+                       ((symbol-function 'completing-read)
+                        (lambda (&rest _) (error "Unexpected completing-read prompt")))
+                       ((symbol-function 'project-prompt-project-dir)
+                        (lambda (&rest _) (error "Unexpected project prompt"))))
+               (leaner-ts-module-completion-at-point)))
+         (delete-directory dir t)))
+     nil)
+    (:eq
+     (let ((dir (make-temp-file "leaner-ts-lake-missing-" t)))
+       (unwind-protect
+           (let ((project-list-file (expand-file-name "projects.eld" dir)))
+             (write-region "" nil (expand-file-name "lakefile.toml" dir))
+             (with-temp-buffer
+               (setq default-directory (file-name-as-directory dir))
+               (add-hook 'project-find-functions #'leaner-ts--project-find nil t)
+               (insert "import Ma")
+               (cl-letf (((symbol-function 'process-file)
+                          (lambda (&rest _) (signal 'file-missing '("Searching for program" "No such file or directory" "lake")))))
+                 (leaner-ts-module-completion-at-point))))
+         (delete-directory dir t)))
+     nil)))
+
+(cort-deftest leaner-ts-features/eldoc-goal-without-server
+  '((:eq
+     (with-temp-buffer
+       (leaner-ts-mode)
+       (let ((leaner-ts-lsp-connection-functions nil))
+         (leaner-ts-eldoc-goal #'ignore)))
+     nil)))
+
+(cort-deftest leaner-ts-features/find-module-empty-input
+  '((:eq
+     (cl-letf (((symbol-function 'leaner-ts--modules)
+                (lambda (&optional _refresh) '(("Init" . "/Init.lean"))))
+               ((symbol-function 'completing-read)
+                (lambda (&rest _) "")))
+       (condition-case nil
+           (progn (leaner-ts-find-module) nil)
+         (user-error t)))
+     t)
+    (:eq
+     (cl-letf (((symbol-function 'leaner-ts--modules)
+                (lambda (&optional _refresh) '(("Init" . "/Init.lean"))))
+               ((symbol-function 'completing-read)
+                (lambda (&rest _) "Missing")))
+       (condition-case nil
+           (progn (leaner-ts-find-module) nil)
+         (user-error t)))
+     t)))
+
+(cort-deftest leaner-ts-features/module-cache-shared-across-buffers
+  '((:equal
+     (let ((dir (make-temp-file "leaner-ts-module-cache-" t))
+           (scans 0)
+           (leaner-ts--module-cache (make-hash-table :test #'equal)))
+       (unwind-protect
+           (let ((project-list-file (expand-file-name "projects.eld" dir)))
+             (write-region "" nil (expand-file-name "lakefile.toml" dir))
+             (cl-letf (((symbol-function 'process-file)
+                        (lambda (&rest _)
+                          (setq scans (1+ scans))
+                          (insert (expand-file-name ".lake/build/lib/lean" dir))
+                          0))
+                       ((symbol-function 'directory-files-recursively)
+                        (lambda (&rest _) nil)))
+               (let ((first (with-temp-buffer
+                              (setq default-directory (file-name-as-directory dir))
+                              (add-hook 'project-find-functions #'leaner-ts--project-find nil t)
+                              (leaner-ts--modules)))
+                     (second (with-temp-buffer
+                               (setq default-directory (file-name-as-directory dir))
+                               (add-hook 'project-find-functions #'leaner-ts--project-find nil t)
+                               (leaner-ts--modules))))
+                 (list scans (equal first second)
+                       (progn
+                         (with-temp-buffer
+                           (setq default-directory (file-name-as-directory dir))
+                           (add-hook 'project-find-functions #'leaner-ts--project-find nil t)
+                           (leaner-ts--modules t))
+                         scans)))))
+         (delete-directory dir t)))
+     '(1 t 2))))
+
 ;;; leaner-ts-features-tests.el ends here

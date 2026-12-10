@@ -32,8 +32,8 @@
   :type 'string
   :group 'leaner-ts)
 
-(defvar-local leaner-ts--module-cache nil
-  "Cached project root and module source table.")
+(defvar leaner-ts--module-cache (make-hash-table :test #'equal)
+  "Cached module source tables keyed by project root.")
 
 (defun leaner-ts--module-source (directory relative)
   "Find the source for RELATIVE module in a Lean library DIRECTORY."
@@ -45,11 +45,14 @@
                (t directory))))
     (expand-file-name (concat relative ".lean") root)))
 
-(defun leaner-ts--modules (&optional refresh)
-  "Return the current Lake project's module table, optionally REFRESH it."
-  (let ((root (project-root (project-current t))))
-    (if (and (not refresh) (equal root (car leaner-ts--module-cache)))
-        (cdr leaner-ts--module-cache)
+(defun leaner-ts--modules (&optional refresh root)
+  "Return the current Lake project's module table, optionally REFRESH it.
+When ROOT is non-nil, index that project root without prompting."
+  (let* ((root (file-name-as-directory
+                (expand-file-name (or root (project-root (project-current t))))))
+         (cached (if refresh :missing (gethash root leaner-ts--module-cache :missing))))
+    (if (not (eq cached :missing))
+        cached
       (let ((default-directory root)
             (table (make-hash-table :test #'equal)))
         (with-temp-buffer
@@ -71,11 +74,11 @@
           (unless (member (file-name-nondirectory file) '("lakefile.lean"))
             (puthash (replace-regexp-in-string
                       "/" "." (file-name-sans-extension (file-relative-name file root))) file table)))
-        (setq leaner-ts--module-cache
-              (cons root (sort (cl-loop for name being the hash-keys of table
-                                        using (hash-values source) collect (cons name source))
-                               (lambda (a b) (string-lessp (car a) (car b))))))
-        (cdr leaner-ts--module-cache)))))
+        (puthash root
+                 (sort (cl-loop for name being the hash-keys of table
+                                using (hash-values source) collect (cons name source))
+                       (lambda (a b) (string-lessp (car a) (car b))))
+                 leaner-ts--module-cache)))))
 
 (defun leaner-ts--module-table (modules)
   "Return a completion table with metadata for MODULES."
@@ -94,20 +97,26 @@
              (save-excursion
                (re-search-backward "^[ \t]*import[ \t]+\\(?:all[ \t]+\\)?[[:alnum:]_.' ]*\\="
                                    (line-beginning-position) t)))
-    (let ((end (point))
-          (start (save-excursion (skip-chars-backward "[:alnum:]_.'") (point))))
-      (list start end (leaner-ts--module-table (leaner-ts--modules)) :exclusive 'no))))
+    (when-let* ((project (project-current nil))
+                (modules (condition-case nil
+                             (leaner-ts--modules nil (project-root project))
+                           (error nil))))
+      (let ((end (point))
+            (start (save-excursion (skip-chars-backward "[:alnum:]_.'") (point))))
+        (list start end (leaner-ts--module-table modules) :exclusive 'no)))))
 
 ;;;###autoload
 (defun leaner-ts-find-module (&optional refresh)
   "Find a Lean module's source, rebuilding the index with prefix REFRESH."
   (interactive "P")
   (let* ((modules (leaner-ts--modules refresh))
-         (name (completing-read "Lean module: " (leaner-ts--module-table modules) nil t))
-         (source (cdr (assoc name modules))))
-    (unless (file-readable-p source)
-      (user-error "Source is unavailable for module %s: %s" name source))
-    (find-file source)))
+         (name (completing-read "Lean module: " (leaner-ts--module-table modules) nil t)))
+    (when (string-empty-p name)
+      (user-error "No module selected"))
+    (let ((source (cdr (assoc name modules))))
+      (unless (and source (file-readable-p source))
+        (user-error "Source is unavailable for module %s: %s" name source))
+      (find-file source))))
 
 (defun leaner-ts--loogle-table (hits)
   "Return a completion table with types and modules from Loogle HITS."
