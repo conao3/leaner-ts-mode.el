@@ -577,8 +577,12 @@ goal, and inserts the widget at point.")
 (defun leaner-ts--insert-goal (goal &optional level)
   "Insert GOAL, with its case name as an outline heading at LEVEL."
   (let ((leaner-ts--render-location (and (plist-get goal :mvarId)
-                                         (list (plist-get goal :mvarId) 'target nil))))
-    (leaner-ts--insert-goal-1 goal level)))
+                                         (list (plist-get goal :mvarId) 'target nil)))
+        (start (point)))
+    (leaner-ts--insert-goal-1 goal level)
+    (when (< start (point))
+      (put-text-property start (point) 'leaner-ts-goal
+                         (list (leaner-ts--tagged-text (plist-get goal :type)))))))
 
 (defun leaner-ts--insert-goal-1 (goal level)
   "Insert GOAL with its case name as an outline heading at LEVEL."
@@ -856,7 +860,7 @@ KEEP is passed to `leaner-ts--info-fetch'."
     (let ((selected (window-buffer (selected-window))))
       (when (and (not leaner-ts--info-pinned)
                  (with-current-buffer selected (derived-mode-p 'leaner-ts-mode)))
-        (set-marker leaner-ts--info-source (window-point (selected-window)) selected)))
+        (leaner-ts--info-set-source selected (window-point (selected-window)))))
     (when-let* ((source (and leaner-ts--info-source (marker-buffer leaner-ts--info-source))))
       (let ((buffer (current-buffer))
             (source-point (marker-position leaner-ts--info-source)))
@@ -899,6 +903,18 @@ KEEP is passed to `leaner-ts--info-fetch'."
   (leaner-ts--rpc-close leaner-ts--info-pending)
   (setq leaner-ts--info-pending nil leaner-ts--info-update-timer nil
         leaner-ts--info-fetch-start nil leaner-ts--info-last-key nil))
+
+(defun leaner-ts--info-set-source (source position)
+  "Follow SOURCE at POSITION, discarding state tied to a different buffer."
+  (unless (and leaner-ts--info-source (eq (marker-buffer leaner-ts--info-source) source))
+    (leaner-ts--info-cancel-fetch)
+    (when (overlayp leaner-ts--info-highlight)
+      (delete-overlay leaner-ts--info-highlight))
+    (leaner-ts--info-install "" nil nil nil)
+    (setq leaner-ts--info-rendered nil leaner-ts--info-selection nil
+          leaner-ts--info-selection-position nil header-line-format nil))
+  (unless leaner-ts--info-source (setq leaner-ts--info-source (make-marker)))
+  (set-marker leaner-ts--info-source position source))
 
 (defun leaner-ts--info-cleanup ()
   "Cancel this infoview's timers and release its RPC data and overlay."
@@ -1065,7 +1081,25 @@ recorded in `leaner-ts--info-folded'."
   "S-<down-mouse-1>" #'ignore
   "S-<mouse-1>" #'leaner-ts-infoview-select-mouse
   "p" #'leaner-ts-infoview-pin
+  "w" #'leaner-ts-infoview-copy-goal
   "M-." #'leaner-ts--info-definition)
+
+(defun leaner-ts-infoview-copy-goal (&optional target-only)
+  "Copy the displayed goal or expected type at point to the kill ring.
+The copied plain text includes the case and hypotheses shown in the
+infoview, even if the case is folded.  With prefix argument TARGET-ONLY,
+copy only the target expression."
+  (interactive "P")
+  (let* ((pos (line-beginning-position))
+         (goal (get-text-property pos 'leaner-ts-goal)))
+    (unless goal (user-error "Move point to a goal or expected type first"))
+    (kill-new (if target-only
+                  (substring-no-properties (car goal))
+                (string-trim-right
+                 (buffer-substring-no-properties
+                  (previous-single-property-change (1+ pos) 'leaner-ts-goal nil (point-min))
+                  (next-single-property-change pos 'leaner-ts-goal nil (point-max))))))
+    (message "Copied Lean %s" (if target-only "target" "goal"))))
 
 (define-derived-mode leaner-ts-infoview-mode special-mode "Lean Info"
   "Display Lean goals, terms and diagnostics with interactive subexpressions."
@@ -1100,9 +1134,8 @@ recorded in `leaner-ts--info-folded'."
   (let ((buffer (get-buffer-create name)))
     (with-current-buffer buffer
       (unless (derived-mode-p 'leaner-ts-infoview-mode) (leaner-ts-infoview-mode))
-      (when leaner-ts--info-source (set-marker leaner-ts--info-source nil))
-      (setq leaner-ts--info-source (copy-marker source)
-            leaner-ts--info-pinned pinned))
+      (leaner-ts--info-set-source (marker-buffer source) (marker-position source))
+      (setq leaner-ts--info-pinned pinned))
     (when (display-buffer buffer leaner-ts-infoview-display-action)
       (with-current-buffer buffer
         (leaner-ts--info-start-timer)
@@ -1129,7 +1162,7 @@ When the buffer has no Lean server, call `leaner-ts-infoview-start-function'."
     (user-error "Pin a location from a Lean source or infoview buffer"))
   (let* ((source (if (derived-mode-p 'leaner-ts-infoview-mode)
                      leaner-ts--info-source (point-marker)))
-         (buffer (marker-buffer source)))
+         (buffer (and source (marker-buffer source))))
     (unless buffer (user-error "The Lean source buffer has been closed"))
     (leaner-ts--info-create
      source t (generate-new-buffer-name

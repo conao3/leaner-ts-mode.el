@@ -179,6 +179,60 @@
        (goto-char (point-max)) (newline-and-indent) (buffer-string))
      "def name := \"by\"\n")))
 
+(cort-deftest leaner-ts-mode/layout-regressions
+  '((:equal
+     (leaner-ts-test--indent "example : 1 = 1 := calc\n1 = 1 := by\nrfl\n")
+     "example : 1 = 1 := calc\n  1 = 1 := by\n    rfl\n")
+    (:equal
+     (leaner-ts-test--indent "example : True := by\n  /- outer\n\n /- nested -/ outer -/\ntrivial\n")
+     "example : True := by\n  /- outer\n\n /- nested -/ outer -/\n  trivial\n")
+    (:equal
+     (leaner-ts-test--indent "example : True := by\n  have h :\nTrue := by\n        trivial\n  exact h\n")
+     "example : True := by\n  have h :\n      True := by\n        trivial\n  exact h\n")
+    (:equal
+     (leaner-ts-test--buffer
+         "def text := \"line one\nexample : True := by\nline three\"\n/-- Read me. /- nested -/ doc -/\ndef ἀριθμός := 42\n"
+       (font-lock-ensure)
+       (goto-char (point-min))
+       (search-forward "example")
+       (let ((string-face (get-text-property (1- (point)) 'face)))
+         (search-forward "Read me")
+         (let ((doc-face (get-text-property (1- (point)) 'face)))
+           (search-forward "ἀριθμός")
+           (list string-face doc-face
+                 (get-text-property (1- (point)) 'face)
+                 (mapcar #'car (leaner-ts--imenu))))))
+     '(font-lock-string-face font-lock-doc-face font-lock-function-name-face ("text" "ἀριθμός")))))
+
+(cort-deftest leaner-ts-mode/lexical-navigation
+  '((:equal
+     (leaner-ts-test--buffer
+         "namespace Outer\ndef _root_.ἀριθμός := 0\ninstance Inhabited Nat where\n  default := 0\ninstance named (n : Nat) : Inhabited Nat where\n  default := n\nend Outer\n"
+       (mapcar #'car (leaner-ts--imenu)))
+     '("ἀριθμός" "Outer.named"))
+    (:equal
+     (leaner-ts-test--buffer
+         "namespace Scope\ndef first := 1\n/-- Second. -/\ndef second :=\n  2\ndef third := 3\nend Scope\n"
+       (let ((start (progn (goto-char (point-min)) (forward-line 2) (point)))
+             (end (progn (goto-char (point-min)) (forward-line 5) (point))))
+         (narrow-to-region start end)
+         (goto-char (point-min))
+         (list (mapcar #'car (leaner-ts--imenu))
+               (funcall add-log-current-defun-function)
+               (leaner-ts-beginning-of-defun)
+               (leaner-ts-end-of-defun)
+               (buffer-substring-no-properties (point-min) (point))
+               (leaner-ts--outline-search nil nil nil))))
+     '(("Scope.second") "Scope.second" nil t "/-- Second. -/\ndef second :=\n  2" nil))
+    (:equal
+     (leaner-ts-test--buffer "namespace Scope\n  def item := 1\nend Scope\n"
+       (goto-char (point-min))
+       (forward-line 1)
+       (let ((before (leaner-ts--outline-level)))
+         (setq-local leaner-ts-indent-offset 4)
+         (list before (leaner-ts--outline-level))))
+     '(3 2))))
+
 (defun leaner-ts-test--lake-project ()
   "Check project discovery and compilation within nested Lake projects."
   (let ((root (make-temp-file "leaner-ts-project-" t)))
@@ -189,6 +243,7 @@
             (insert "leanprover/lean4:v4.35.0\n"))
           (with-temp-file (expand-file-name "lakefile.toml" child)
             (insert "name = \"exercise\"\n"))
+          (make-directory (expand-file-name "Library/lakefile.lean" child))
           (with-temp-buffer
             (setq default-directory (expand-file-name "Library/" child))
             (leaner-ts-mode)

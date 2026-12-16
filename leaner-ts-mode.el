@@ -112,7 +112,7 @@
   "Keywords introducing command boundaries.")
 
 (defvar-local leaner-ts--cache nil
-  "Cached modification tick, commands, and definition-name positions.")
+  "Cached layout key, commands, and definition-name positions.")
 
 (defun leaner-ts--line-leading-p (node)
   "Return non-nil if NODE follows only declaration prefixes on its line."
@@ -144,68 +144,102 @@
             previous (treesit-node-prev-sibling node t)))
     start))
 
+(defun leaner-ts--named-instance-p (node)
+  "Return non-nil if identifier NODE introduces a named instance.
+A named instance has a colon after its name and optional binders;
+an anonymous instance may instead start directly with a class name."
+  (save-excursion
+    (goto-char (treesit-node-end node))
+    (forward-comment (point-max))
+    (condition-case nil
+        (progn
+          (while (and (char-after) (eq (char-syntax (char-after)) ?\())
+            (goto-char (scan-sexps (point) 1))
+            (forward-comment (point-max)))
+          (and (eq (char-after) ?:) (not (eq (char-after (1+ (point))) ?=))))
+      (scan-error nil))))
+
+(defun leaner-ts--command-name (node kind)
+  "Return the name token following command NODE of KIND, if any."
+  (let ((next (treesit-node-next-sibling node t)))
+    (when (and next
+               (equal (treesit-node-type next) "identifier")
+               (not (member kind '("example" "end")))
+               (or (not (equal kind "instance")) (leaner-ts--named-instance-p next)))
+      next)))
+
+(defun leaner-ts--qualified-name (name scopes)
+  "Qualify NAME in the innermost namespace of SCOPES."
+  (cond
+   ((not name) nil)
+   ((string-prefix-p "_root_." name) (substring name (length "_root_.")))
+   (t (if-let* ((scope (cl-find-if #'identity scopes)))
+          (concat scope "." name)
+        name))))
+
 (defun leaner-ts--commands ()
-  "Return lexical command boundaries, rebuilding after a buffer edit."
-  (if (eq (car leaner-ts--cache) (buffer-chars-modified-tick))
-      (cadr leaner-ts--cache)
-    (save-excursion
-      (let ((root (treesit-buffer-root-node 'leanflat))
-            (names (make-hash-table :test #'eql))
-            commands scopes)
-        (dotimes (index (treesit-node-child-count root t))
-          (let* ((node (treesit-node-child root index t))
-                 (kind (treesit-node-text node t)))
-            (when (and (equal (treesit-node-type node) "keyword")
-                       (or (member kind leaner-ts--command-keywords)
-                           (string-prefix-p "#" kind))
-                       (leaner-ts--line-leading-p node))
-              (goto-char (treesit-node-start node))
-              (back-to-indentation)
-              (let* ((next (treesit-node-next-sibling node t))
-                     (name (and next
-                                (equal (treesit-node-type next) "identifier")
-                                (not (member kind '("example" "end")))
-                                (treesit-node-text next t)))
-                     (qualified (and name
-                                     (mapconcat #'identity
-                                                (append (reverse (delq nil (copy-sequence scopes)))
-                                                        (list name)) ".")))
-                     (entry (list :kind kind :name qualified
-                                  :name-start (and name (treesit-node-start next))
-                                  :position (treesit-node-start node)
-                                  :head (line-beginning-position)
-                                  :start (leaner-ts--header-start node)
-                                  :indent (current-indentation)
-                                  :level (+ 1 (length scopes)
-                                            (/ (current-indentation)
-                                               (max 1 leaner-ts-indent-offset))))))
-                (when (and name (member kind leaner-ts--declaration-keywords))
-                  (puthash (treesit-node-start next)
-                           (if (member kind '("structure" "class" "inductive" "coinductive"))
-                               'font-lock-type-face
-                             'font-lock-function-name-face)
-                           names))
-                (push entry commands)
-                (cond
-                 ((equal kind "namespace") (push name scopes))
-                 ((member kind '("section" "mutual")) (push nil scopes))
-                 ((equal kind "end") (pop scopes)))))))
-        (setq commands (nreverse commands))
-        (cl-loop for tail on commands
-                 for entry = (car tail)
-                 do (plist-put
-                     entry :end
-                     (save-excursion
-                       (goto-char
-                        (or (cl-loop for next in (cdr tail)
-                                     when (<= (plist-get next :indent)
-                                              (plist-get entry :indent))
-                                     return (plist-get next :start))
-                            (point-max)))
-                       (skip-chars-backward " \t\n")
-                       (point))))
-        (setq leaner-ts--cache (list (buffer-chars-modified-tick) commands names))
-        commands))))
+  "Return lexical command boundaries, rebuilding after a layout change."
+  (let ((key (list (buffer-chars-modified-tick) leaner-ts-indent-offset)))
+    (if (equal key (car leaner-ts--cache))
+        (cadr leaner-ts--cache)
+      (save-excursion
+        (save-restriction
+          (widen)
+          (leaner-ts--scan-commands key))))))
+
+(defun leaner-ts--scan-commands (key)
+  "Index the widened buffer and store the result under layout KEY."
+  (let ((root (treesit-buffer-root-node 'leanflat))
+        (names (make-hash-table :test #'eql))
+        commands scopes)
+    (dotimes (index (treesit-node-child-count root t))
+      (let* ((node (treesit-node-child root index t))
+             (kind (treesit-node-text node t)))
+        (when (and (equal (treesit-node-type node) "keyword")
+                   (or (member kind leaner-ts--command-keywords)
+                       (string-prefix-p "#" kind))
+                   (leaner-ts--line-leading-p node))
+          (goto-char (treesit-node-start node))
+          (back-to-indentation)
+          (let* ((next (leaner-ts--command-name node kind))
+                 (name (and next (treesit-node-text next t)))
+                 (qualified (leaner-ts--qualified-name name scopes))
+                 (entry (list :kind kind :name qualified
+                              :name-start (and name (treesit-node-start next))
+                              :position (treesit-node-start node)
+                              :head (line-beginning-position)
+                              :start (leaner-ts--header-start node)
+                              :indent (current-indentation)
+                              :level (+ 1 (length scopes)
+                                        (/ (current-indentation)
+                                           (max 1 leaner-ts-indent-offset))))))
+            (when (and name (member kind leaner-ts--declaration-keywords))
+              (puthash (treesit-node-start next)
+                       (if (member kind '("structure" "class" "inductive" "coinductive"))
+                           'font-lock-type-face
+                         'font-lock-function-name-face)
+                       names))
+            (push entry commands)
+            (cond
+             ((equal kind "namespace") (push qualified scopes))
+             ((member kind '("section" "mutual")) (push nil scopes))
+             ((equal kind "end") (pop scopes)))))))
+    (setq commands (nreverse commands))
+    (cl-loop for tail on commands
+             for entry = (car tail)
+             do (plist-put
+                 entry :end
+                 (save-excursion
+                   (goto-char
+                    (or (cl-loop for next in (cdr tail)
+                                 when (<= (plist-get next :indent)
+                                          (plist-get entry :indent))
+                                 return (plist-get next :start))
+                        (point-max)))
+                   (skip-chars-backward " \t\n")
+                   (point))))
+    (setq leaner-ts--cache (list key commands names))
+    commands))
 
 (defun leaner-ts--defuns ()
   "Return the declarations in the current buffer."
@@ -225,7 +259,7 @@
   (treesit-font-lock-rules
    :language 'leanflat :feature 'comment
    '([(line_comment) (block_comment)] @font-lock-comment-face)
-   :language 'leanflat :feature 'doc
+   :language 'leanflat :feature 'doc :override t
    '([(doc_comment) (mod_doc_comment)] @font-lock-doc-face)
    :language 'leanflat :feature 'string
    '([(string) (char)] @font-lock-string-face)
@@ -272,6 +306,18 @@
       (setq node (treesit-node-next-sibling node t)))
     (string-trim-right (concat code))))
 
+(defun leaner-ts--previous-line-code ()
+  "Return code above the line being indented, skipping comment-only lines.
+Point starts on the immediately preceding line and ends on the line
+whose code is returned.  Empty lines remain separators."
+  (let ((code (leaner-ts--line-code)))
+    (while (and (string-empty-p code)
+                (or (not (looking-at-p "[ \t]*$"))
+                    (nth 4 (syntax-ppss)))
+                (= (forward-line -1) 0))
+      (setq code (leaner-ts--line-code)))
+    code))
+
 (defun leaner-ts--indent-column ()
   "Return a lexical indentation column for the current line."
   (save-excursion
@@ -299,7 +345,7 @@
        ((= (line-beginning-position) (point-min)) 0)
        (t
         (forward-line -1)
-        (let* ((previous (leaner-ts--line-code))
+        (let* ((previous (leaner-ts--previous-line-code))
                (base (current-indentation))
                (focused (string-match-p "\\`[ \t]*·" previous)))
           (cond
@@ -312,7 +358,7 @@
                 (unless found
                   (if (= (forward-line -1) 0) nil (setq found 0))))
               (or found base)))
-           ((string-match-p ":[ \t]*\\'" previous) (* 2 offset))
+           ((string-match-p ":[ \t]*\\'" previous) (+ base (* 2 offset)))
            ((string-match-p "\\(?:\\`[ \t]*\\|·[ \t]*\\)sorry[ \t]*\\'" previous)
             (max 0 (- (+ base (if focused offset 0)) offset)))
            ((string-match-p ":=[ \t]*\\'" previous)
@@ -330,7 +376,7 @@
                   (+ (plist-get owner :indent) offset)
                 (+ base offset))))
            ((string-match-p
-             "\\(?:\\_<\\(?:by\\|do\\|try\\|finally\\|then\\|else\\|where\\|from\\|extends\\|deriving\\)\\_>\\|=>\\| =\\|[{[(⟨⦃]\\)[ \t]*\\'"
+             "\\(?:\\_<\\(?:by\\|do\\|try\\|finally\\|then\\|else\\|where\\|calc\\|from\\|extends\\|deriving\\)\\_>\\|=>\\| =\\|[{[(⟨⦃]\\)[ \t]*\\'"
              previous)
             (+ base offset (if focused offset 0)))
            (focused (+ base offset))
@@ -347,19 +393,29 @@ With negative ARG, move forward instead."
     (dotimes (_ (abs count))
       (setq found
             (if (< count 0)
-                (cl-find-if (lambda (entry) (> (plist-get entry :start) (point)))
+                (cl-find-if (lambda (entry) (< (point) (plist-get entry :start) (point-max)))
                             (leaner-ts--defuns))
-              (cl-find-if (lambda (entry) (< (plist-get entry :start) (point)))
+              (cl-find-if (lambda (entry)
+                            (let ((start (plist-get entry :start)))
+                              (and (<= (point-min) start) (< start (point)))))
                           (reverse (leaner-ts--defuns)))))
       (when found (goto-char (plist-get found :start))))
     (and found t)))
 
 (defun leaner-ts-end-of-defun ()
   "Move to the end of the current or next Lean declaration."
-  (when-let* ((entry (cl-find-if (lambda (item) (> (plist-get item :end) (point)))
-                                 (leaner-ts--defuns))))
-    (goto-char (plist-get entry :end))
-    t))
+  (let* ((entries (leaner-ts--defuns))
+         (enclosing (cl-find-if
+                     (lambda (item)
+                       (and (<= (plist-get item :start) (point))
+                            (< (point) (plist-get item :end))))
+                     (reverse entries)))
+         (next (cl-find-if
+                (lambda (item) (< (point) (plist-get item :start) (point-max)))
+                entries)))
+    (when (and (< (point) (point-max)) (or enclosing next))
+      (goto-char (min (point-max) (plist-get (or enclosing next) :end)))
+      t)))
 
 (defun leaner-ts--current-defun ()
   "Return the qualified name of the enclosing Lean declaration."
@@ -371,8 +427,9 @@ With negative ARG, move forward instead."
 (defun leaner-ts--imenu ()
   "Return an Imenu index with qualified declaration names."
   (cl-loop for entry in (leaner-ts--defuns)
-           when (plist-get entry :name)
-           collect (cons (plist-get entry :name) (plist-get entry :start))))
+           for start = (plist-get entry :start)
+           when (and (plist-get entry :name) (<= (point-min) start) (< start (point-max)))
+           collect (cons (plist-get entry :name) start)))
 
 (defun leaner-ts--outline-search (&optional bound move backward looking-at)
   "Search for a lexical heading using BOUND, MOVE, BACKWARD and LOOKING-AT."
@@ -387,8 +444,9 @@ With negative ARG, move forward instead."
                    (let ((pos (plist-get item :head)))
                      (cond
                       (looking-at (= pos origin))
-                      (backward (and (< pos origin) (>= pos (or bound (point-min)))))
-                      (t (and (>= pos origin) (< pos (or bound (point-max))))))))
+                      (backward (and (<= (max (or bound (point-min)) (point-min)) pos)
+                                     (< pos origin)))
+                      (t (and (<= origin pos) (< pos (min (or bound (point-max)) (point-max))))))))
                  (if backward (reverse entries) entries))))
     (if entry
         (let ((pos (plist-get entry :head)))
@@ -410,12 +468,15 @@ With negative ARG, move forward instead."
   (cdr project))
 
 (defun leaner-ts--project-find (directory)
-  "Find the nearest Lake project containing DIRECTORY."
+  "Find the nearest Lake project containing DIRECTORY.
+Prefer a Lake configuration; use a toolchain file only as a fallback."
   (when-let* ((root (or (locate-dominating-file
                          directory (lambda (dir)
-                                     (or (file-exists-p (expand-file-name "lakefile.toml" dir))
-                                         (file-exists-p (expand-file-name "lakefile.lean" dir)))))
-                        (locate-dominating-file directory "lean-toolchain"))))
+                                     (or (file-regular-p (expand-file-name "lakefile.toml" dir))
+                                         (file-regular-p (expand-file-name "lakefile.lean" dir)))))
+                        (locate-dominating-file
+                         directory (lambda (dir)
+                                     (file-regular-p (expand-file-name "lean-toolchain" dir)))))))
     (cons 'leaner-ts (expand-file-name root))))
 
 ;;;###autoload

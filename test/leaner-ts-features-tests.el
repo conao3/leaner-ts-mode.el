@@ -473,6 +473,64 @@
              (get-text-property (point-min) 'face)))
      '(t nil bold))))
 
+(cort-deftest leaner-ts-mode/infoview-copy-goal
+  '((:equal
+     (with-temp-buffer
+       (leaner-ts-infoview-mode)
+       (let ((kill-ring nil)
+             (interprogram-cut-function nil)
+             (text (leaner-ts--info-render
+                    '(:goals [(:userName "left" :hyps [(:names ["p"] :type "Prop")] :type "True")
+                              (:userName "right" :type (:append [(:text "p") (:text " → p")]))])
+                    '(:type "Nat") nil 0)))
+         (leaner-ts--info-install text nil nil nil)
+         (goto-char (point-min))
+         (search-forward "case left")
+         (beginning-of-line)
+         (outline-hide-entry)
+         (leaner-ts-infoview-copy-goal)
+         (goto-char (point-min))
+         (search-forward "⊢ p → p")
+         (leaner-ts-infoview-copy-goal t)
+         (search-forward "⊢ Nat")
+         (leaner-ts-infoview-copy-goal)
+         (goto-char (point-min))
+         (list kill-ring
+               (condition-case nil
+                   (leaner-ts-infoview-copy-goal)
+                 (user-error t)))))
+     '(("⊢ Nat" "p → p" "case left\np : Prop\n⊢ True") t))))
+
+(cort-deftest leaner-ts-mode/infoview-change-source
+  '((:equal
+     (let ((old (generate-new-buffer " *lean old source*"))
+           (new (generate-new-buffer " *lean new source*")))
+       (unwind-protect
+           (with-temp-buffer
+             (leaner-ts-infoview-mode)
+             (leaner-ts--info-set-source old 1)
+             (let ((serial leaner-ts--info-serial)
+                   (session (leaner-ts--make-session))
+                   (pending (leaner-ts--make-session)))
+               (leaner-ts--info-install (leaner-ts-test--render-goal) session nil 'old)
+               (setq leaner-ts--info-pending pending
+                     leaner-ts--info-selection '(old)
+                     leaner-ts--info-rendered "Old goals"
+                     header-line-format "Old source")
+               (leaner-ts--info-set-source new 1)
+               (list (eq new (marker-buffer leaner-ts--info-source))
+                     (not (leaner-ts--info-valid-p
+                           (current-buffer) serial old (buffer-chars-modified-tick old)))
+                     (leaner-ts--session-closed session)
+                     (leaner-ts--session-closed pending)
+                     (buffer-string)
+                     leaner-ts--info-selection
+                     leaner-ts--info-rendered
+                     header-line-format)))
+         (kill-buffer old)
+         (kill-buffer new)))
+     '(t t t t "" nil nil nil))))
+
 (defun leaner-ts-test--hover-text ()
   "Return the popup text of a term, and whether its parts keep references."
   (with-temp-buffer

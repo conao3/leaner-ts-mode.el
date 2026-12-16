@@ -15,7 +15,8 @@ Lean 4 editing with [[https://github.com/lua-vr/tree-sitter-lean-flat][tree-sitt
 
 - Font-lock for comments, documentation, keywords, literals, declaration names,
   attributes, and =sorry=/=admit=.
-- Indentation for =by=, =do=, =where=, match branches, focus dots, and delimiters.
+- Indentation for =by=, =do=, =where=, =calc=, match branches, focus dots,
+  and delimiters.
 - =beginning-of-defun= / =end-of-defun=, qualified names in Imenu,
   =which-function-mode=, and =outline-minor-mode=.
 - Nested Lake project discovery through project.el and =C-c C-c= to build.
@@ -139,8 +140,11 @@ In the infoview, =g= refreshes, =f= freezes or resumes automatic updates,
 =p= creates a separate view pinned to that source location, and =t= toggles a
 display option for that view. The section and =case= headings fold with the
 Outline buttons and commands, the view keeps folded headings across updates,
-and Imenu navigates the headings. Closing a view releases its remote
-references and timers.
+and Imenu navigates the headings. Press =w= on a case, hypothesis, or goal
+to copy the displayed goal and its context as plain text, even if the case
+is folded. =C-u w= copies only the target expression. Both commands also work
+in the =Expected type= section. Closing a view releases its remote references
+and timers.
 
 Eglot supplies =M-.= in source buffers, =M-x eglot-rename=,
 =M-x eglot-code-actions=, and Flymake diagnostics. Use
