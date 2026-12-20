@@ -1,6 +1,6 @@
 #+author: conao3
 
-#+html: <p align="center"><img src="docs/assets/banner.png" alt="leaner-ts-mode: Lean 4 major mode for Emacs, powered by tree-sitter" width="880"></p>
+#+html: <p align="center"><img src="docs/assets/banner.png" alt="leaner-ts-mode.el: Lean 4 major mode for Emacs, powered by tree-sitter" width="880"></p>
 
 #+html: <p align="center"><strong>Lean 4 major mode for Emacs, powered by tree-sitter</strong></p>
 
