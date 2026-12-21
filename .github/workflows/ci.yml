@@ -37,7 +37,7 @@ jobs:
       - name: Install the pinned Lean grammar
         run: emacs -Q --batch -L . -l leaner-ts-mode.el -f leaner-ts-install-grammar
 
-      - uses: leanprover/lean-action@v1.7.1
+      - uses: leanprover/lean-action@v1.8.0
         with:
           lake-package-directory: test/fixtures/lsp
           auto-config: 'false'
