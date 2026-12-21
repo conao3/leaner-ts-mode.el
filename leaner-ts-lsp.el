@@ -30,8 +30,9 @@
 (defvar leaner-ts-lsp-connection-functions nil
   "Functions returning the Lean server connection of the current buffer.
 Each function is called without arguments in a Lean source buffer and
-returns a connection object or nil.  The Eglot and lsp-mode transports
-add a function here when they are loaded.")
+returns a connection object or nil.  The Eglot, lsp-mode and vowls
+transports register their functions through `leaner-ts-eglot-ensure',
+`leaner-ts-lsp-mode-ensure' and `leaner-ts-vowls-ensure'.")
 
 (defvar leaner-ts-lsp-update-functions nil
   "Functions called with a source buffer whose Lean results changed.")
@@ -69,7 +70,7 @@ ContentModified.")
   "Return the live Lean connection managing the current source buffer."
   (let ((connection (run-hook-with-args-until-success 'leaner-ts-lsp-connection-functions)))
     (unless (and connection (leaner-ts-lsp-live-p connection))
-      (user-error "Start the Lean server with M-x leaner-ts-eglot-ensure or M-x leaner-ts-lsp-mode-ensure"))
+      (user-error "Start the Lean server with M-x leaner-ts-eglot-ensure, M-x leaner-ts-lsp-mode-ensure or M-x leaner-ts-vowls-ensure"))
     connection))
 
 (defun leaner-ts-lsp--utf-16-column (pos)

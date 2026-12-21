@@ -24,7 +24,7 @@ Lean 4 editing with [[https://github.com/lua-vr/tree-sitter-lean-flat][tree-sitt
   and an annotated symbol picker, including cursor positions in templates.
 - Eglot integration for completion, ElDoc, xref, Flymake, code actions,
   rename, semantic tokens, inlay-hint refresh, and processing progress.
-- lsp-mode integration with the same infoview, as an alternative to Eglot.
+- Integration with lsp-mode and vowls for the native infoview.
 - A native interactive goals view with hypotheses, expected types, messages,
   all messages of the file, term inspection, definition buttons, applicable
   =Try this= suggestions, lazy traces, display filters, freezing, and pinned
@@ -36,10 +36,14 @@ without a Lean process. Declaration boundaries and indentation use lexical
 layout; explicit proof indentation is preserved. User-defined commands and
 notation can require manual indentation.
 
-Server features require Lean/Lake and either Eglot 1.20 or newer or lsp-mode.
+Server features require Lean/Lake and one of the following clients
+
+- Eglot 1.20 or newer
+- lsp-mode
+- vowls (Emacs 31.1 or newer)
+
 On Emacs 30, install a current Eglot from GNU ELPA. The editing mode, symbol
-input, and infoview do not load either client; starting a server is an
-explicit command.
+input, and infoview load no LSP client until you start a server.
 
 The name =leaner= is derived from =lean= (like =rustic= or =jsonian=) to
 keep =lean= easy to find via =M-x= while reflecting a leaner, Emacs-native
@@ -166,6 +170,16 @@ and let the infoview start it too:
   (add-hook 'leaner-ts-mode-hook #'leaner-ts-lsp-mode-ensure)
 #+end_src
 
+On Emacs 31.1 or newer, install [[https://github.com/conao3/vow.el][vow]] first and then [[https://github.com/conao3/vowls.el][vowls]].
+Start the server with =M-x leaner-ts-vowls-ensure=. Use this command in
+the hook too, since it registers Lean's capabilities and notification
+handler before calling =vowls-ensure=.
+
+#+begin_src emacs-lisp
+  (setq leaner-ts-infoview-start-function #'leaner-ts-vowls-ensure)
+  (add-hook 'leaner-ts-mode-hook #'leaner-ts-vowls-ensure)
+#+end_src
+
 When using an existing Emacs daemon, make Lake available in that daemon's
 =exec-path= and =PATH=. The Nix launcher supplies Lean, Lake, and a C compiler.
 On Emacs versions using =trusted-content=, configure your own Lean project as
@@ -250,7 +264,8 @@ The integration test starts =lake serve= for =test/fixtures/lsp= and checks
 real goal states, partial-term types, definition lookup, freeze/pin behavior,
 module discovery, diagnostics, RPC reference release, lazy trace expansion,
 applying a =Try this= suggestion, and refreshing after new diagnostics. It
-runs the infoview checks through both Eglot and lsp-mode.
+runs the infoview checks through Eglot and lsp-mode. On Emacs 31.1 or newer,
+it also tests vowls when both vow and vowls are on =load-path=.
 The CI matrix runs the same checks with Lean 4.35.0, Eglot 1.20 or newer, and
 the current lsp-mode.
 

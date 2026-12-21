@@ -29,6 +29,9 @@
 (require 'leaner-ts-infoview)
 (require 'leaner-ts-search)
 
+(defvar vowls--version)
+(declare-function vowls-shutdown "vowls" (&optional server))
+
 (defvar trusted-content)
 (defvar lsp-session-file)
 (defvar lsp-auto-guess-root)
@@ -97,8 +100,8 @@
                (not (progn (goto-char (point-min)) (search-forward "exact?" nil t)))
                t))))))
 
-(defun leaner-ts-test--integration ()
-  "Exercise input, Eglot, diagnostics and interactive RPC against Lean."
+(defun leaner-ts-test--integration (&optional use-vowls)
+  "Exercise diagnostics and interactive RPC through Eglot or, if USE-VOWLS, vowls."
   (unless (executable-find "lake") (error "Integration tests require Lake on PATH"))
   (let* ((source (find-file-noselect leaner-ts-test--fixture))
          (trusted-content (list (abbreviate-file-name (file-name-directory leaner-ts-test--fixture))))
@@ -109,12 +112,23 @@
         (save-window-excursion
           (switch-to-buffer source)
           (leaner-ts-mode)
-          (leaner-ts-eglot-ensure)
+          (if use-vowls
+              (progn
+                ;; Only a fileProgress notification can replace this sentinel.
+                (setq leaner-ts--processing -1)
+                (leaner-ts-vowls-ensure))
+            (leaner-ts-eglot-ensure))
           (setq server (leaner-ts-lsp-current))
-          (push (object-of-class-p server 'leaner-ts-eglot-server) checks)
+          (push (if use-vowls
+                    (leaner-ts-vowls--connection-p server)
+                  (object-of-class-p server 'leaner-ts-eglot-server)) checks)
           (goto-char (point-min)) (search-forward "constructor")
           (setq info (leaner-ts-infoview))
           (leaner-ts-test--await (lambda () (with-current-buffer info leaner-ts--info-session)) "initial infoview")
+          (when use-vowls
+            (leaner-ts-test--await (lambda () (zerop (buffer-local-value 'leaner-ts--processing source)))
+                                   "Lean file progress")
+            (push t checks))
           (with-current-buffer info
             (push (and (string-match-p "^2 goals\ncase left$" (buffer-string))
                        (string-match-p "⊢ q" (buffer-string))
@@ -212,7 +226,7 @@
             (leaner-ts-lsp-request
              server :textDocument/waitForDiagnostics
              (list :uri (plist-get (plist-get (leaner-ts-lsp-position) :textDocument) :uri)
-                   :version eglot--docver) 20)
+                   :version (if use-vowls vowls--version eglot--docver)) 20)
             (flymake-start nil t)
             (leaner-ts-test--await (lambda () (with-current-buffer source (flymake-diagnostics))) "Flymake errors")
             (push (cl-some (lambda (diagnostic) (string-match-p "missingIdentifier" (flymake-diagnostic-text diagnostic)))
@@ -226,7 +240,10 @@
           (length checks))
       (when (buffer-live-p info) (kill-buffer info))
       (when (buffer-live-p pin) (kill-buffer pin))
-      (when (and server (jsonrpc-running-p server)) (eglot-shutdown server))
+      (when server
+        (if use-vowls
+            (vowls-shutdown (leaner-ts-vowls--connection-server server))
+          (when (jsonrpc-running-p server) (eglot-shutdown server))))
       (with-current-buffer source (set-buffer-modified-p nil))
       (kill-buffer source))))
 
@@ -291,5 +308,10 @@
 
 (cort-deftest leaner-ts-mode/real-server-lsp-mode
   '((:eq (leaner-ts-test--lsp-mode-integration) 6)))
+
+(when (and (version<= "31.1" emacs-version)
+           (locate-library "vow") (locate-library "vowls"))
+  (cort-deftest leaner-ts-mode/real-server-vowls
+    '((:eq (leaner-ts-test--integration t) 21))))
 
 ;;; leaner-ts-integration-tests.el ends here

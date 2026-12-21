@@ -26,6 +26,7 @@
 (require 'leaner-ts-input)
 (require 'leaner-ts-infoview)
 (require 'leaner-ts-search)
+(require 'leaner-ts-vowls)
 
 (cort-deftest leaner-ts-mode/symbols
   '((:equal (cdr (assoc "alpha" leaner-ts--abbreviations)) "α")
@@ -358,6 +359,61 @@
               (leaner-ts-lsp-mode--value table))
             '(:info (:__rpcref "3") :goals [(:__rpcref "3")]))
     (:eq (featurep 'lsp-mode) nil)))
+
+(defun leaner-ts-test--vowls-error (reason)
+  "Return the error callback value for a request rejected with REASON."
+  (cl-letf (((symbol-function 'vowls-request)
+             (lambda (_server method params &rest args)
+               (unless (equal (list method params args) '(:$/lean/rpc/call nil (:timeout 10)))
+                 (error "Unexpected request"))
+               reason))
+            ((symbol-function 'vow-then)
+             (lambda (value _success reject) (funcall reject value)))
+            ((symbol-function 'vowls-error-message) (lambda (_) "Timed out")))
+    (leaner-ts-lsp-request-async (leaner-ts-vowls--make-connection 'lean)
+                                 :$/lean/rpc/call nil #'ignore #'identity)))
+
+(defun leaner-ts-test--vowls-notifications ()
+  "Return the processing counts seen by the Lean update hook."
+  (with-temp-buffer
+    (let* ((source (current-buffer))
+           (leaner-ts-vowls--connections (make-hash-table :test #'eq))
+           counts
+           (leaner-ts-lsp-update-functions
+            (list (lambda (buffer)
+                    (when (eq source buffer) (push leaner-ts--processing counts))))))
+      (cl-letf (((symbol-function 'vowls-buffer-servers) (lambda () '(other lean)))
+                ((symbol-function 'vowls-server-language-id)
+                 (lambda (server) (if (eq server 'lean) "lean4" "other")))
+                ((symbol-function 'leaner-ts-lsp-uri-buffer)
+                 (lambda (connection uri)
+                   (and (eq connection (leaner-ts-vowls--current))
+                        (equal uri "file:///Test.lean") source))))
+        (dolist (server '(other lean))
+          (leaner-ts-vowls--notification
+           server '$/lean/fileProgress '(:textDocument (:uri "file:///Test.lean") :processing [a b]))
+          (leaner-ts-vowls--notification
+           server 'textDocument/publishDiagnostics '(:uri "file:///Test.lean"))
+          (leaner-ts-vowls--notification server 'window/logMessage nil))
+        (list (hash-table-count leaner-ts-vowls--connections) counts)))))
+
+(cort-deftest leaner-ts-mode/vowls
+  '((:eq (or (featurep 'vowls) (featurep 'vow)) nil)
+    (:equal (leaner-ts-test--vowls-error '(vowls-server-error -32900 "Reconnect"))
+            '(:code -32900 :message "Reconnect"))
+    (:eq (cl-every (lambda (code)
+                     (leaner-ts-lsp-reconnect-error-p
+                      (leaner-ts-test--vowls-error (list 'vowls-server-error code "Retry"))))
+                   '(-32900 -32901 -32902 -32801)) t)
+    (:equal (leaner-ts-test--vowls-error '(vowls-timeout :$/lean/rpc/call))
+            '(:message "Timed out"))
+    (:equal (leaner-ts-test--vowls-notifications) '(1 (2 2)))
+    (:eq (with-temp-buffer
+           (leaner-ts-mode)
+           (let ((exec-path nil))
+             (condition-case err (leaner-ts-vowls-ensure)
+               (user-error (string-prefix-p "Lake must" (cadr err))))))
+         t)))
 
 (cort-deftest leaner-ts-mode/module-metadata
   '((:equal (leaner-ts--module-source "/work/pkg/.lake/build/lib/lean/" "Example/One")

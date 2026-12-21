@@ -45,6 +45,7 @@
 
 (autoload 'leaner-ts-eglot-ensure "leaner-ts-eglot" nil t)
 (autoload 'leaner-ts-lsp-mode-ensure "leaner-ts-lsp-mode" nil t)
+(autoload 'leaner-ts-vowls-ensure "leaner-ts-vowls" nil t)
 (autoload 'leaner-ts-infoview "leaner-ts-infoview" nil t)
 (autoload 'leaner-ts-search "leaner-ts-search" nil t)
 (autoload 'leaner-ts-find-module "leaner-ts-search" nil t)

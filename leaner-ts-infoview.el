@@ -42,6 +42,7 @@
   "Command starting the Lean server when the infoview finds no connection."
   :type '(choice (function-item leaner-ts-eglot-ensure)
                  (function-item leaner-ts-lsp-mode-ensure)
+                 (function-item leaner-ts-vowls-ensure)
                  function)
   :group 'leaner-ts)
 
