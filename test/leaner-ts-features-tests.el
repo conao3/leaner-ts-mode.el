@@ -103,6 +103,16 @@
     (:eq (< (string-match "⊢ q" (leaner-ts-test--render-goal 'leaner-ts-infoview-goal-first))
             (string-match "α : Type" (leaner-ts-test--render-goal 'leaner-ts-infoview-goal-first))) t)))
 
+(cort-deftest leaner-ts-mode/infoview-diff
+  '((:equal (mapcar (lambda (status)
+                      (with-temp-buffer
+                        (leaner-ts--insert-tagged
+                         (list :tag (vector (list :diffStatus status) '(:text "p"))))
+                        (get-text-property 1 'face)))
+                    '("wasChanged" "wasInserted" "willInsert" "willChange" "willDelete" "wasDeleted"))
+            '(diff-added diff-added diff-added diff-removed diff-removed diff-removed))
+    (:eq (and (facep 'diff-added) (facep 'diff-removed) t) t)))
+
 (cort-deftest leaner-ts-mode/infoview-outline
   '((:equal (with-temp-buffer
               (leaner-ts-infoview-mode)
@@ -359,6 +369,63 @@
               (leaner-ts-lsp-mode--value table))
             '(:info (:__rpcref "3") :goals [(:__rpcref "3")]))
     (:eq (featurep 'lsp-mode) nil)))
+
+(cort-deftest leaner-ts-mode/lsp-visit-narrowed
+  '((:equal
+     (let ((file (make-temp-file "leaner-ts-visit-" nil ".txt" "one\ntwo\nthree\n")))
+       (unwind-protect
+           (save-window-excursion
+             (with-current-buffer (find-file-noselect file)
+               (narrow-to-region (point-min) 4)
+               (cl-letf (((symbol-function 'leaner-ts-lsp-uri-to-path) (lambda (_connection uri) uri)))
+                 (leaner-ts-lsp-visit-location
+                  nil (list :uri file :range '(:start (:line 2 :character 1) :end (:line 2 :character 2)))))
+               (prog1 (list (line-number-at-pos nil t) (current-column))
+                 (kill-buffer))))
+         (delete-file file)))
+     '(3 1))))
+
+(defun leaner-ts-test--vowls-start (live)
+  "Open an infoview whose start command attaches a vowls server.
+Return the messages shown while the server is LIVE or still starting."
+  (let ((source (generate-new-buffer " *lean source*"))
+        (leaner-ts-vowls--connections (make-hash-table :test #'eq))
+        (leaner-ts-lsp-connection-functions (list #'leaner-ts-vowls--current))
+        servers fetched info)
+    (unwind-protect
+        (save-window-excursion
+          (cl-letf (((symbol-function 'vowls-buffer-servers) (lambda () servers))
+                    ((symbol-function 'vowls-server-language-id) (lambda (_) "lean4"))
+                    ((symbol-function 'vowls-server-live-p) (lambda (_) live))
+                    ((symbol-function 'leaner-ts-lsp-position) #'ignore)
+                    ((symbol-function 'leaner-ts--info-fetch) (lambda (&rest _) (setq fetched t))))
+            (switch-to-buffer source)
+            (leaner-ts-mode)
+            (let ((leaner-ts-infoview-start-function (lambda () (setq servers '(lean)))))
+              (setq info (leaner-ts-infoview)))
+            (list fetched (buffer-local-value 'header-line-format info))))
+      (when (buffer-live-p info) (kill-buffer info))
+      (kill-buffer source))))
+
+(cort-deftest leaner-ts-mode/infoview-start
+  '((:equal (leaner-ts-test--vowls-start t) '(t nil))
+    (:equal (leaner-ts-test--vowls-start nil) '(nil "The Lean server is not ready"))))
+
+(defun leaner-ts-test--progress-text (live)
+  "Return the mode line progress of a buffer whose vowls server is LIVE."
+  (with-temp-buffer
+    (leaner-ts-mode)
+    (setq leaner-ts--processing 2)
+    (let ((leaner-ts-vowls--connections (make-hash-table :test #'eq))
+          (leaner-ts-lsp-connection-functions (list #'leaner-ts-vowls--current)))
+      (cl-letf (((symbol-function 'vowls-buffer-servers) (lambda () '(lean)))
+                ((symbol-function 'vowls-server-language-id) (lambda (_) "lean4"))
+                ((symbol-function 'vowls-server-live-p) (lambda (_) live)))
+        (eval (cadr mode-line-process) t)))))
+
+(cort-deftest leaner-ts-mode/progress
+  '((:equal (leaner-ts-test--progress-text t) " Lean:2")
+    (:equal (leaner-ts-test--progress-text nil) nil)))
 
 (defun leaner-ts-test--vowls-error (reason)
   "Return the error callback value for a request rejected with REASON."
@@ -684,6 +751,19 @@
                  (leaner-ts-module-completion-at-point))))
          (delete-directory dir t)))
      nil)))
+
+(cort-deftest leaner-ts-features/module-capf-imports
+  '((:equal
+     (cl-letf (((symbol-function 'project-current) (lambda (&rest _) '(leaner-ts . "/work/")))
+               ((symbol-function 'leaner-ts--modules) (lambda (&rest _) '(("Main" . "/work/Main.lean")))))
+       (mapcar (lambda (line)
+                 (with-temp-buffer
+                   (insert line)
+                   (when-let* ((capf (leaner-ts-module-completion-at-point)))
+                     (buffer-substring (nth 0 capf) (nth 1 capf)))))
+               '("import Ma" "public import Ma" "meta import Ma" "public meta import all Ma"
+                 "import all Ma" "open Ma")))
+     '("Ma" "Ma" "Ma" "Ma" "Ma" nil))))
 
 (cort-deftest leaner-ts-features/eldoc-goal-without-server
   '((:eq

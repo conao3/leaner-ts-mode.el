@@ -95,7 +95,7 @@ When ROOT is non-nil, index that project root without prompting."
   "Complete a module name following Lean's import command."
   (when (and (not (nth 8 (syntax-ppss)))
              (save-excursion
-               (re-search-backward "^[ \t]*import[ \t]+\\(?:all[ \t]+\\)?[[:alnum:]_.' ]*\\="
+               (re-search-backward "^[ \t]*\\(?:public[ \t]+\\)?\\(?:meta[ \t]+\\)?import[ \t]+\\(?:all[ \t]+\\)?[[:alnum:]_.' ]*\\="
                                    (line-beginning-position) t)))
     (when-let* ((project (project-current nil))
                 (modules (condition-case nil

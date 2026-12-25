@@ -66,10 +66,17 @@ ContentModified.")
 (cl-defgeneric leaner-ts-lsp-notify (connection method params)
   "Notify CONNECTION of METHOD with PARAMS.")
 
+(defun leaner-ts-lsp-connected-p ()
+  "Return non-nil when the current buffer has a live Lean connection."
+  (when-let* ((connection (run-hook-with-args-until-success 'leaner-ts-lsp-connection-functions)))
+    (leaner-ts-lsp-live-p connection)))
+
 (defun leaner-ts-lsp-current ()
   "Return the live Lean connection managing the current source buffer."
   (let ((connection (run-hook-with-args-until-success 'leaner-ts-lsp-connection-functions)))
-    (unless (and connection (leaner-ts-lsp-live-p connection))
+    (when (and connection (not (leaner-ts-lsp-live-p connection)))
+      (user-error "The Lean server is not ready"))
+    (unless connection
       (user-error "Start the Lean server with M-x leaner-ts-eglot-ensure, M-x leaner-ts-lsp-mode-ensure or M-x leaner-ts-vowls-ensure"))
     connection))
 
@@ -117,7 +124,9 @@ use the protocol default."
         (range (or (plist-get location :targetSelectionRange) (plist-get location :range))))
     (xref-push-marker-stack)
     (find-file (leaner-ts-lsp-uri-to-path connection uri))
-    (goto-char (leaner-ts-lsp-position-to-point (plist-get range :start)))))
+    (let ((position (leaner-ts-lsp-position-to-point (plist-get range :start))))
+      (unless (<= (point-min) position (point-max)) (widen))
+      (goto-char position))))
 
 (defun leaner-ts-lsp-file-progress (buffer processing)
   "Record PROCESSING ranges reported for BUFFER and announce the change."

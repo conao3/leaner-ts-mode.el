@@ -32,6 +32,7 @@
 (defvar vowls--version)
 (declare-function vowls-shutdown "vowls" (&optional server))
 
+(defvar project-list-file)
 (defvar trusted-content)
 (defvar lsp-session-file)
 (defvar lsp-auto-guess-root)
@@ -107,6 +108,7 @@
          (trusted-content (list (abbreviate-file-name (file-name-directory leaner-ts-test--fixture))))
          (eglot-sync-connect t)
          (eglot-autoshutdown nil)
+         (project-list-file (make-temp-file "leaner-ts-projects" nil nil "nil"))
          server info pin checks)
     (unwind-protect
         (save-window-excursion
@@ -244,6 +246,7 @@
         (if use-vowls
             (vowls-shutdown (leaner-ts-vowls--connection-server server))
           (when (jsonrpc-running-p server) (eglot-shutdown server))))
+      (delete-file project-list-file)
       (with-current-buffer source (set-buffer-modified-p nil))
       (kill-buffer source))))
 
@@ -252,6 +255,7 @@
   (unless (executable-find "lake") (error "Integration tests require Lake on PATH"))
   (let* ((source (find-file-noselect leaner-ts-test--fixture))
          (trusted-content (list (abbreviate-file-name (file-name-directory leaner-ts-test--fixture))))
+         (project-list-file (make-temp-file "leaner-ts-projects" nil nil "nil"))
          (lsp-session-file (make-temp-file "leaner-ts-lsp-session"))
          (lsp-auto-guess-root t)
          (lsp-keep-workspace-alive nil)
@@ -268,7 +272,9 @@
         (save-window-excursion
           (switch-to-buffer source)
           (leaner-ts-mode)
-          (leaner-ts-lsp-mode-ensure)
+          (goto-char (point-min)) (search-forward "constructor")
+          (let ((leaner-ts-infoview-start-function #'leaner-ts-lsp-mode-ensure))
+            (setq info (leaner-ts-infoview)))
           (leaner-ts-test--await
            (lambda () (with-current-buffer source
                         (let ((current (leaner-ts-lsp-mode--current)))
@@ -276,8 +282,6 @@
            "lsp-mode initialization")
           (setq connection (leaner-ts-lsp-current))
           (push (leaner-ts-lsp-mode--connection-p connection) checks)
-          (goto-char (point-min)) (search-forward "constructor")
-          (setq info (leaner-ts-infoview))
           (leaner-ts-test--await (lambda () (with-current-buffer info leaner-ts--info-session)) "initial infoview")
           (with-current-buffer info
             (push (and (string-match-p "^2 goals\ncase left$" (buffer-string))
@@ -301,6 +305,7 @@
       (when connection (lsp-workspace-shutdown (leaner-ts-lsp-mode--connection-workspace connection)))
       (with-current-buffer source (set-buffer-modified-p nil))
       (kill-buffer source)
+      (delete-file project-list-file)
       (delete-file lsp-session-file))))
 
 (cort-deftest leaner-ts-mode/real-server

@@ -52,6 +52,7 @@
 (autoload 'leaner-ts-module-completion-at-point "leaner-ts-search")
 
 (declare-function eglot-managed-p "eglot")
+(declare-function leaner-ts-lsp-connected-p "leaner-ts-lsp" ())
 
 (defgroup leaner-ts nil
   "Lean 4 major mode using tree-sitter."
@@ -115,42 +116,65 @@
 (defvar-local leaner-ts--cache nil
   "Cached layout key, commands, and definition-name positions.")
 
+(defun leaner-ts--matching-bracket (node step)
+  "Return the bracket matching bracket NODE among its siblings, or nil.
+STEP is `treesit-node-next-sibling' or `treesit-node-prev-sibling'."
+  (let* ((open (treesit-node-text node t))
+         (close (cdr (assoc open '(("(" . ")") ("]" . "[")))))
+         (depth 1))
+    (while (and (> depth 0) (setq node (funcall step node t)))
+      (let ((text (treesit-node-text node t)))
+        (cond ((equal text open) (setq depth (1+ depth)))
+              ((equal text close) (setq depth (1- depth))))))
+    node))
+
+(defun leaner-ts--prefix-start (node)
+  "Return the first node of the declaration prefix ending at NODE, or nil.
+The grammar has a node for a documentation comment, a modifier and an
+attribute without arguments; other attributes are sequences of tokens."
+  (cond
+   ((member (treesit-node-type node) '("doc_comment" "attribute" "modifier")) node)
+   ((equal (treesit-node-text node t) "]")
+    (when-let* ((bracket (leaner-ts--matching-bracket node #'treesit-node-prev-sibling))
+                (at (treesit-node-prev-sibling bracket t)))
+      (and (equal (treesit-node-text at t) "@") at)))))
+
 (defun leaner-ts--line-leading-p (node)
   "Return non-nil if NODE follows only declaration prefixes on its line."
-  (save-excursion
-    (goto-char (treesit-node-start node))
-    (string-match-p
-     (concat "\\`[ \t]*\\(?:@\\[[^]\n]*\\][ \t]*\\|"
-             "\\(?:private\\|public\\|protected\\|noncomputable\\|partial"
-             "\\|unsafe\\|nonrec\\|local\\|scoped\\|meta\\)\\_>[ \t]+\\)*\\'")
-     (buffer-substring-no-properties (line-beginning-position) (point)))))
+  (let ((bol (save-excursion (goto-char (treesit-node-start node)) (line-beginning-position)))
+        previous)
+    (while (and node (> (treesit-node-start node) bol)
+                (setq previous (treesit-node-prev-sibling node t))
+                (> (treesit-node-end previous) bol))
+      (setq node (leaner-ts--prefix-start previous)))
+    (and node t)))
 
 (defun leaner-ts--header-start (node)
   "Return the start of NODE's attached documentation and prefixes."
   (let ((start (save-excursion
                  (goto-char (treesit-node-start node))
                  (line-beginning-position)))
-        (previous (treesit-node-prev-sibling node t)))
-    (while (and previous
-                (member (treesit-node-type previous)
-                        '("doc_comment" "attribute" "modifier"))
+        previous prefix)
+    (while (and (setq previous (treesit-node-prev-sibling node t))
+                (setq prefix (leaner-ts--prefix-start previous))
                 (string-match-p "\\`[ \t\n]*\\'"
                                 (buffer-substring-no-properties
                                  (treesit-node-end previous)
                                  (treesit-node-start node))))
       (setq start (save-excursion
-                    (goto-char (treesit-node-start previous))
+                    (goto-char (treesit-node-start prefix))
                     (line-beginning-position))
-            node previous
-            previous (treesit-node-prev-sibling node t)))
+            node prefix))
     start))
 
-(defun leaner-ts--named-instance-p (node)
-  "Return non-nil if identifier NODE introduces a named instance.
-A named instance has a colon after its name and optional binders;
-an anonymous instance may instead start directly with a class name."
+(defun leaner-ts--explicit-name-p (node)
+  "Return non-nil if identifier NODE names an instance or initializer.
+Such a name has a colon after its universe parameters and binders; an
+anonymous instance starts directly with a class name, and an anonymous
+initializer with an action."
   (save-excursion
     (goto-char (treesit-node-end node))
+    (when (looking-at-p "\\.{") (forward-char 1))
     (forward-comment (point-max))
     (condition-case nil
         (progn
@@ -162,19 +186,52 @@ an anonymous instance may instead start directly with a class name."
 
 (defun leaner-ts--command-name (node kind)
   "Return the name token following command NODE of KIND, if any."
-  (let ((next (treesit-node-next-sibling node t)))
+  (let* ((next (treesit-node-next-sibling node t))
+         (text (and next (treesit-node-text next t))))
+    (cond
+     ((and (equal kind "class") (member text '("inductive" "abbrev")))
+      (setq next (treesit-node-next-sibling next t)))
+     ((and (equal kind "instance") (equal text "(")
+           (equal (treesit-node-text (treesit-node-next-sibling next t) t) "priority"))
+      (setq next (when-let* ((close (leaner-ts--matching-bracket
+                                     next #'treesit-node-next-sibling)))
+                   (treesit-node-next-sibling close t)))))
     (when (and next
                (equal (treesit-node-type next) "identifier")
                (not (member kind '("example" "end")))
-               (or (not (equal kind "instance")) (leaner-ts--named-instance-p next)))
+               (or (not (member kind '("instance" "initialize" "builtin_initialize")))
+                   (leaner-ts--explicit-name-p next)))
       next)))
+
+(defun leaner-ts--scope-parts (node)
+  "Return the name components on the scope command starting at NODE.
+Lean opens or closes one scope for each component.  As in Lean, a name
+in the first column belongs to the next command."
+  (let ((next (treesit-node-next-sibling node t)) (pos 0) parts)
+    (when (and next (equal (treesit-node-type next) "identifier")
+               (save-excursion (goto-char (treesit-node-start next)) (not (bolp))))
+      (let ((name (treesit-node-text next t)))
+        (while (string-match "«[^»]*»\\|[^.«]+" name pos)
+          (push (match-string 0 name) parts)
+          (setq pos (match-end 0)))))
+    (nreverse parts)))
+
+(defun leaner-ts--open-scopes (kind parts scopes)
+  "Return SCOPES after the scope command KIND opens PARTS.
+Each scope is (NAMESPACE . LEVELS), innermost first, where LEVELS is the
+number of outline levels it adds."
+  (let ((levels 1))
+    (dolist (part (or parts '(nil)) scopes)
+      (push (cons (and (equal kind "namespace") (leaner-ts--qualified-name part scopes)) levels)
+            scopes)
+      (setq levels 0))))
 
 (defun leaner-ts--qualified-name (name scopes)
   "Qualify NAME in the innermost namespace of SCOPES."
   (cond
    ((not name) nil)
    ((string-prefix-p "_root_." name) (substring name (length "_root_.")))
-   (t (if-let* ((scope (cl-find-if #'identity scopes)))
+   (t (if-let* ((scope (car (cl-find-if #'car scopes))))
           (concat scope "." name)
         name))))
 
@@ -211,7 +268,7 @@ an anonymous instance may instead start directly with a class name."
                               :head (line-beginning-position)
                               :start (leaner-ts--header-start node)
                               :indent (current-indentation)
-                              :level (+ 1 (length scopes)
+                              :level (+ 1 (cl-loop for scope in scopes sum (cdr scope))
                                         (/ (current-indentation)
                                            (max 1 leaner-ts-indent-offset))))))
             (when (and name (member kind leaner-ts--declaration-keywords))
@@ -222,9 +279,12 @@ an anonymous instance may instead start directly with a class name."
                        names))
             (push entry commands)
             (cond
-             ((equal kind "namespace") (push qualified scopes))
-             ((member kind '("section" "mutual")) (push nil scopes))
-             ((equal kind "end") (pop scopes)))))))
+             ((member kind '("namespace" "section"))
+              (setq scopes (leaner-ts--open-scopes kind (leaner-ts--scope-parts node) scopes)))
+             ((equal kind "mutual") (push '(nil . 1) scopes))
+             ((equal kind "end")
+              (setq scopes (nthcdr (max 1 (length (leaner-ts--scope-parts node)))
+                                   scopes))))))))
     (setq commands (nreverse commands))
     (cl-loop for tail on commands
              for entry = (car tail)
@@ -533,7 +593,7 @@ Indentation follows lexical layout and preserves explicit proof indentation."
   (add-hook 'completion-at-point-functions #'leaner-ts-symbol-completion-at-point nil t)
   (add-hook 'eglot-managed-mode-hook #'leaner-ts--eglot-managed nil t)
   (setq-local mode-line-process
-              '(:eval (when (> leaner-ts--processing 0)
+              '(:eval (when (and (> leaner-ts--processing 0) (leaner-ts-lsp-connected-p))
                         (format " Lean:%d" leaner-ts--processing))))
   (let ((root (leaner-ts--project-find default-directory)))
     (setq-local compile-command

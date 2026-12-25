@@ -233,6 +233,60 @@
          (list before (leaner-ts--outline-level))))
      '(3 2))))
 
+(defun leaner-ts-test--names (text)
+  "Return the qualified declaration names of the Lean source TEXT."
+  (leaner-ts-test--buffer text (mapcar #'car (leaner-ts--imenu))))
+
+(cort-deftest leaner-ts-mode/scope-components
+  '((:equal (leaner-ts-test--names
+             "namespace A.B\ndef x := 1\nend B\ndef y := 1\nend A\ndef z := 1\n")
+            '("A.B.x" "A.y" "z"))
+    (:equal (leaner-ts-test--names
+             "namespace A\nnamespace B\nsection\ndef x := 1\nend\nend A.B\ndef y := 1\n")
+            '("A.B.x" "y"))
+    (:equal (leaner-ts-test--names
+             "namespace A\nsection B.C\nend C\nend B\ndef x := 1\nend A\ndef y := 1\n")
+            '("A.x" "y"))
+    (:equal (leaner-ts-test--names
+             "namespace «A.B».C\ndef x := 1\nend C\ndef y := 1\nend «A.B»\ndef z := 1\n")
+            '("«A.B».C.x" "«A.B».y" "z"))
+    (:equal (leaner-ts-test--names
+             "namespace A\nnamespace B\nend\nfoo.bar 1\ndef x := 1\n")
+            '("A.x"))
+    (:equal (leaner-ts-test--buffer "namespace A.B\ndef x := 1\nend A.B\n"
+              (goto-char (point-min)) (forward-line 1) (leaner-ts--outline-level))
+            2)))
+
+(cort-deftest leaner-ts-mode/declaration-names
+  '((:equal (leaner-ts-test--names
+             "class inductive One : Prop where\n  | mk\nclass abbrev Two := Inhabited Nat\nclass Three where\n")
+            '("One" "Two" "Three"))
+    (:equal (leaner-ts-test--names
+             "instance (priority := low) one : Inhabited Nat := ⟨1⟩\ninstance (priority := (100)) Inhabited Nat := ⟨1⟩\ninstance two.{u} (a : Type u) : Inhabited (List a) := ⟨[]⟩\ninstance (n : Nat) : Inhabited Nat := ⟨n⟩\n")
+            '("one" "two"))
+    (:equal (leaner-ts-test--names
+             "initialize registerTraceClass `foo\ninitialize counter : IO.Ref Nat ← IO.mkRef 0\nbuiltin_initialize registerTraceClass `bar\n")
+            '("counter"))))
+
+(cort-deftest leaner-ts-mode/declaration-prefixes
+  '((:equal (leaner-ts-test--names
+             "/-- One. -/ def one := 1\n/-- Two.\n-/ @[simp] theorem two : True := trivial\n@[aesop safe [constructors, cases]] inductive Three\n@[simp,\n  inline] def four := 4\nfoo[0] def five := 5\n")
+            '("one" "two" "Three" "four"))
+    (:equal (leaner-ts-test--names
+             (mapconcat (lambda (modifier) (format "%s def %s_def := 1\n" modifier modifier))
+                        '("private" "public" "protected" "noncomputable" "partial"
+                          "unsafe" "nonrec" "local" "scoped" "meta")
+                        ""))
+            '("private_def" "public_def" "protected_def" "noncomputable_def" "partial_def"
+              "unsafe_def" "nonrec_def" "local_def" "scoped_def" "meta_def"))
+    (:equal
+     (leaner-ts-test--buffer
+         "def first := 1\n\n/-- Second. -/\n@[to_additive (attr := simp)]\n@[aesop safe [cases]]\ntheorem second : True := trivial\n"
+       (goto-char (point-max)) (beginning-of-defun)
+       (list (line-number-at-pos)
+             (progn (goto-char (point-min)) (end-of-defun) (point))))
+     '(3 16))))
+
 (defun leaner-ts-test--lake-project ()
   "Check project discovery and compilation within nested Lake projects."
   (let ((root (make-temp-file "leaner-ts-project-" t)))

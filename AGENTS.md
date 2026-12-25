@@ -7,8 +7,8 @@
 - `leaner-ts-mode.el`: the package.
 - `test/leaner-ts-mode-tests.el`: tests written with cort. The test file does not provide a feature, as MELPA requires.
 - `leaner-ts-input.el` and `leaner-ts-symbols.el`: Unicode completion and Quail, using the official abbreviation data.
-- `leaner-ts-lsp.el`: RPC sessions and the generic transport that the infoview uses. It and `leaner-ts-infoview.el` do not load Eglot or lsp-mode.
-- `leaner-ts-eglot.el` and `leaner-ts-lsp-mode.el`: the Eglot and lsp-mode transports. Each is loaded by its start command (`leaner-ts-eglot-ensure`, `leaner-ts-lsp-mode-ensure`).
+- `leaner-ts-lsp.el`: RPC sessions and the generic transport that the infoview uses. It and `leaner-ts-infoview.el` do not load Eglot, lsp-mode or vowls.
+- `leaner-ts-eglot.el`, `leaner-ts-lsp-mode.el` and `leaner-ts-vowls.el`: the Eglot, lsp-mode and vowls transports. Each is loaded by its start command (`leaner-ts-eglot-ensure`, `leaner-ts-lsp-mode-ensure`, `leaner-ts-vowls-ensure`).
 - `leaner-ts-infoview.el`: native interactive goals, terms, diagnostics, traces, freeze and pin.
 - `leaner-ts-search.el`: Loogle and module completion.
 - `test/leaner-ts-features-tests.el` and `test/leaner-ts-integration-tests.el`: feature tests and a real Lean server test.

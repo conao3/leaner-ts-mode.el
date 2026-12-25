@@ -208,7 +208,8 @@ own library snapshot; Lean checks the inserted name in your local project.
 =treesit-font-lock-level= selects the amount of syntax highlighting.
 =leaner-ts-infoview-delay= controls the idle update delay (default: 0.3 seconds).
 =leaner-ts-infoview-start-function= starts the server when the infoview finds
-none (default: =leaner-ts-eglot-ensure=).
+none (default: =leaner-ts-eglot-ensure=); the view fills once the server is
+ready.
 =leaner-ts-infoview-hover= shows the popup for the term under the mouse
 (default: t; nil turns it off), and =leaner-ts-infoview-hover-delay= is how
 long the mouse rests before it appears (default: 0.3 seconds). The popup

@@ -24,6 +24,7 @@
 
 (require 'cl-lib)
 (require 'button)
+(require 'diff-mode)
 (require 'eldoc)
 (require 'imenu)
 (require 'outline)
@@ -318,7 +319,9 @@ LOCATION is (MVARID KIND FVARID SUBEXPR-POS)."
        (t (leaner-ts--insert-tagged body)))
       (when-let* ((diff (plist-get meta :diffStatus)))
         (add-face-text-property start (point)
-                                (if (string-prefix-p "was" diff) 'diff-added 'diff-removed)
+                                (if (member diff '("wasChanged" "wasInserted" "willInsert"))
+                                    'diff-added
+                                  'diff-removed)
                                 t))))))
 
 (defun leaner-ts--insert-heading (level &rest strings)
@@ -1146,13 +1149,13 @@ copy only the target expression."
 ;;;###autoload
 (defun leaner-ts-infoview ()
   "Display automatically updated Lean goals for the current source buffer.
-When the buffer has no Lean server, call `leaner-ts-infoview-start-function'."
+When the buffer has no Lean server, call `leaner-ts-infoview-start-function'.
+The view is filled once the server is ready."
   (interactive)
   (unless (derived-mode-p 'leaner-ts-mode)
     (user-error "This command requires a Lean source buffer"))
   (unless (run-hook-with-args-until-success 'leaner-ts-lsp-connection-functions)
     (funcall leaner-ts-infoview-start-function))
-  (leaner-ts-lsp-current)
   (leaner-ts--info-create (point-marker) nil "*leaner-ts-info*"))
 
 ;;;###autoload
