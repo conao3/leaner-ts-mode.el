@@ -1,0 +1,70 @@
+{
+  "stage": 2,
+  "base": "38546397a3606444d75e49245ba03eca9a819af5",
+  "counts": {
+    "survived": 4,
+    "disproved": 0,
+    "vetoed": 0
+  },
+  "findings": [
+    {
+      "id": "S1",
+      "verdict": "survived",
+      "title": "Empty LEAN_PATH components disable completion",
+      "location": "leaner-ts-search.el:48-81,94-106",
+      "evidence": "With Foo.lean and .lake/build/lib/lean/Foo.olean, a successful process-file stub returning the relative library path L gave a readable Foo and completion for `import F`. With a cold cache, :L, L::x and L: each raised (wrong-type-argument stringp nil) during expansion and returned nil through completion. The later project scan cannot recover. Lean v4.35.0 Init/System/FilePath.lean:296-304 splits and rejoins path components, and Lake/Config/Env.lean:254-255 includes the inherited path.",
+      "scope": "Handle empty components explicitly while retaining valid entries, precedence and project files. Keep missing Lake nonfatal for completion."
+    },
+    {
+      "id": "S2",
+      "verdict": "survived",
+      "title": "A custom source root produces a false import",
+      "location": "leaner-ts-search.el:38-46,64-76,109-119",
+      "evidence": "The default layout resolved Foo correctly. Moving only the source to src/Foo.lean and setting package srcDir to src left Foo pointing at missing root/Foo.lean after refresh. The readable entry became src.Foo. Selecting Foo raised user-error before find-file. Lake v4.35.0 Config/LeanLib.lean:33-39 and Config/Module.lean:86-102 separate library source and compiled paths. Workspace.lean:356-357 lists compiled directories.",
+      "scope": "README.org:239-242 limits lookup to standard layouts. The concrete defect is the bogus import and broken mapping for this known layout. Avoid guessing by basename or promising general Lake configuration support. Check default, dependency and toolchain mappings with a live build before changing resolution."
+    },
+    {
+      "id": "T1",
+      "verdict": "survived",
+      "title": "The cache test accepts discarded results",
+      "location": "test/leaner-ts-features-tests.el:796-827",
+      "evidence": "Evaluating the test expression returned (1 t 2) both normally and when a wrapper executed the original indexer then returned nil. A pre-entry error did escape. The library directory is absent, the recursive scan stub returns nil and the refresh value is discarded. Integration lines 190-191 check real modules in one buffer only.",
+      "scope": "Keep the scan counts. Supply a known source, check its mapping in both buffers, then change the fixture and check the refreshed mapping."
+    },
+    {
+      "id": "T2",
+      "verdict": "survived",
+      "title": "The missing Lake case can bypass its stub",
+      "location": "test/leaner-ts-features-tests.el:739-753",
+      "evidence": "Recording the stub arguments gave (\"lake\" nil t nil \"env\" \"printenv\" \"LEAN_PATH\") and a nil completion result. Raising an unrelated error at indexer entry gave nil with zero calls. The cache test catches that global mutation, but cannot prove this case exercised file-missing. The import tests replace the indexer.",
+      "scope": "Keep the nil assertion and check the recorded Lake call outside the error handler. Do not remove the no-project case."
+    }
+  ],
+  "supplemental": [
+    {
+      "id": "10WH",
+      "verdict": "survived",
+      "title": "Bulk module annotations only",
+      "location": "leaner-ts-search.el:77-92",
+      "evidence": "Repeated the 10wh.md benchmark with 8,000 unique sorted entries, 12 alternating AB/BA pairs per range, GC before each interval and hash construction timed. Ordered outputs matched. Median paired A/B for the last 1,000 was 29.94x (third smallest 26.23x), first 1,000 was 1.87x (1.71x), and ten starting at offset 7,000 was 0.315x (0.304x).",
+      "scope": "Reject unconditional construction for small requests. Preserve completion order, first-match semantics, missing-name behavior, category and grouping. No end-to-end speedup or memory claim."
+    },
+    {
+      "id": "CI1",
+      "verdict": "disproved",
+      "title": "Grammar reuse lacks a net measurement",
+      "location": ".github/workflows/ci.yml:37-54 and release.yml:85-99",
+      "evidence": "Both install the grammar. The installer fetches and builds a pinned revision. Stage 1 compared installation to local availability, omitting Actions restore, validation, save and miss costs. The 1.94 s gross budget cannot establish a net win.",
+      "scope": "Keep release isolation and grammar validation."
+    },
+    {
+      "id": "CI2",
+      "verdict": "disproved",
+      "title": "Duplicate registration offers little measured benefit",
+      "location": "Makefile:31-46 and test/leaner-ts-mode-tests.el:31-35",
+      "evidence": "Both Cort invocations load the editing file, which also prepares and checks the grammar. The integration file has its own helpers. Stage 1 measured a control process without server startup. Its median paired saving was 38 ms and median ratio below 1.5x.",
+      "scope": "Reject splitting setup for this saving. Preserve editing coverage and the integration grammar guard."
+    }
+  ],
+  "victim_sleep": "No proposed sleep change. Preserve both bounded event pumps."
+}
