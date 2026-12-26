@@ -737,8 +737,9 @@ Return the messages shown while the server is LIVE or still starting."
                (leaner-ts-module-completion-at-point)))
          (delete-directory dir t)))
      nil)
-    (:eq
-     (let ((dir (make-temp-file "leaner-ts-lake-missing-" t)))
+    (:equal
+     (let ((dir (make-temp-file "leaner-ts-lake-missing-" t))
+           calls)
        (unwind-protect
            (let ((project-list-file (expand-file-name "projects.eld" dir)))
              (write-region "" nil (expand-file-name "lakefile.toml" dir))
@@ -747,10 +748,12 @@ Return the messages shown while the server is LIVE or still starting."
                (add-hook 'project-find-functions #'leaner-ts--project-find nil t)
                (insert "import Ma")
                (cl-letf (((symbol-function 'process-file)
-                          (lambda (&rest _) (signal 'file-missing '("Searching for program" "No such file or directory" "lake")))))
-                 (leaner-ts-module-completion-at-point))))
+                          (lambda (&rest args)
+                            (push args calls)
+                            (signal 'file-missing '("Searching for program" "No such file or directory" "lake")))))
+                 (list (leaner-ts-module-completion-at-point) calls))))
          (delete-directory dir t)))
-     nil)))
+     '(nil (("lake" nil t nil "env"))))))
 
 (cort-deftest leaner-ts-features/module-capf-imports
   '((:equal
@@ -801,29 +804,91 @@ Return the messages shown while the server is LIVE or still starting."
        (unwind-protect
            (let ((project-list-file (expand-file-name "projects.eld" dir)))
              (write-region "" nil (expand-file-name "lakefile.toml" dir))
+             (write-region "" nil (expand-file-name "Foo.lean" dir))
              (cl-letf (((symbol-function 'process-file)
                         (lambda (&rest _)
                           (setq scans (1+ scans))
-                          (insert (expand-file-name ".lake/build/lib/lean" dir))
-                          0))
-                       ((symbol-function 'directory-files-recursively)
-                        (lambda (&rest _) nil)))
-               (let ((first (with-temp-buffer
-                              (setq default-directory (file-name-as-directory dir))
-                              (add-hook 'project-find-functions #'leaner-ts--project-find nil t)
-                              (leaner-ts--modules)))
-                     (second (with-temp-buffer
-                               (setq default-directory (file-name-as-directory dir))
-                               (add-hook 'project-find-functions #'leaner-ts--project-find nil t)
-                               (leaner-ts--modules))))
-                 (list scans (equal first second)
-                       (progn
-                         (with-temp-buffer
-                           (setq default-directory (file-name-as-directory dir))
-                           (add-hook 'project-find-functions #'leaner-ts--project-find nil t)
-                           (leaner-ts--modules t))
-                         scans)))))
+                          (insert "LEAN_PATH=" (expand-file-name ".lake/build/lib/lean" dir) "\n")
+                          0)))
+               (cl-flet ((modules (&optional refresh)
+                           (with-temp-buffer
+                             (setq default-directory (file-name-as-directory dir))
+                             (add-hook 'project-find-functions #'leaner-ts--project-find nil t)
+                             (mapcar (lambda (module)
+                                       (cons (car module) (file-relative-name (cdr module) dir)))
+                                     (leaner-ts--modules refresh)))))
+                 (let ((first (modules)))
+                   (write-region "" nil (expand-file-name "Bar.lean" dir))
+                   (let* ((second (modules))
+                          (cached-scans scans))
+                     (list first second cached-scans (modules t) (modules) scans))))))
          (delete-directory dir t)))
-     '(1 t 2))))
+     '((("Foo" . "Foo.lean")) (("Foo" . "Foo.lean")) 1
+       (("Bar" . "Bar.lean") ("Foo" . "Foo.lean"))
+       (("Bar" . "Bar.lean") ("Foo" . "Foo.lean")) 2))))
+
+(defun leaner-ts-test--index (files environment)
+  "Index a project of empty FILES, using ENVIRONMENT as Lake's output.
+Replace each %s in ENVIRONMENT with the project directory."
+  (let ((dir (file-name-as-directory (make-temp-file "leaner-ts-index-" t)))
+        (leaner-ts--module-cache (make-hash-table :test #'equal)))
+    (unwind-protect
+        (progn
+          (dolist (file files)
+            (let ((path (expand-file-name file dir)))
+              (make-directory (file-name-directory path) t)
+              (write-region "" nil path nil 'silent)))
+          (cl-letf (((symbol-function 'process-file)
+                     (lambda (&rest _)
+                       (insert (string-replace "%s" (directory-file-name dir) environment))
+                       0)))
+            (mapcar (lambda (module) (cons (car module) (file-relative-name (cdr module) dir)))
+                    (leaner-ts--modules nil dir))))
+      (delete-directory dir t))))
+
+(cort-deftest leaner-ts-features/module-index-empty-path-components
+  '((:equal
+     (mapcar (lambda (path)
+               (leaner-ts-test--index '("Foo.lean" ".lake/build/lib/lean/Foo.olean"
+                                        ".lake/build/lib/lean/Built.olean")
+                                      (concat "LEAN_PATH=" path "\n")))
+             '("L" ":.lake/build/lib/lean" ".lake/build/lib/lean::/missing"
+               ".lake/build/lib/lean:" ""))
+     '((("Foo" . "Foo.lean"))
+       (("Built" . "Built.lean") ("Foo" . "Foo.lean"))
+       (("Built" . "Built.lean") ("Foo" . "Foo.lean"))
+       (("Built" . "Built.lean") ("Foo" . "Foo.lean"))
+       (("Foo" . "Foo.lean"))))))
+
+(cort-deftest leaner-ts-features/module-index-source-directories
+  '((:equal
+     (leaner-ts-test--index
+      '("src/Foo.lean" "src/Foo/New.lean" "Foo.lean" "scripts/Tool.lean"
+        "app/App.lean" ".lake/build/lib/lean/Foo.olean"
+        ".lake/packages/dep/lib/Dep/One.lean"
+        ".lake/packages/dep/.lake/build/lib/lean/Dep/One.olean"
+        "toolchain/lib/lean/Init.olean")
+      (concat "LEAN_PATH=%s/.lake/packages/dep/.lake/build/lib/lean:%s/.lake/build/lib/lean:%s/toolchain/lib/lean\n"
+              "LEAN_SRC_PATH=%s/.lake/packages/dep/lib:%s/src:%s/src/../app\n"))
+     '(("App" . "app/App.lean")
+       ("Dep.One" . ".lake/packages/dep/lib/Dep/One.lean")
+       ("Foo" . "src/Foo.lean")
+       ("Foo.New" . "src/Foo/New.lean")
+       ("Init" . "toolchain/src/lean/Init.lean")
+       ("scripts.Tool" . "scripts/Tool.lean")))))
+
+(cort-deftest leaner-ts-features/module-annotations
+  '((:equal
+     (let* ((modules (append (cl-loop for i below 100
+                                      collect (cons (format "M%d" i) (format "/M%d.lean" i)))
+                             '(("M0" . "/shadowed.lean"))))
+            (annotate (completion-metadata-get
+                       (completion-metadata "" (leaner-ts--module-table modules) nil)
+                       'annotation-function)))
+       (list (cl-loop for i below 100
+                      always (equal (funcall annotate (format "M%d" i)) (format "  /M%d.lean" i)))
+             (funcall annotate "M0")
+             (funcall annotate "Missing")))
+     '(t "  /M0.lean" "  "))))
 
 ;;; leaner-ts-features-tests.el ends here

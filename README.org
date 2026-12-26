@@ -239,7 +239,8 @@ the Unicode character and name in its annotations.
 Module completion is active after =import=. =C-c C-m= opens a module's source;
 use a prefix argument to rebuild the module index after adding files or
 dependencies. The index combines the project's source files and Lake's
-=LEAN_PATH=. Source lookup follows standard Lake and Lean toolchain layouts.
+=LEAN_PATH=. Source lookup uses Lake's =LEAN_SRC_PATH=, which includes custom
+=srcDir= settings, then standard Lake and Lean toolchain layouts.
 
 =C-c C-s= asks Loogle asynchronously. Select a result grouped by module and
 annotated with its type to insert its name. The search service covers its
