@@ -124,7 +124,9 @@ Ignore superseded results and results for an outdated buffer."
             (with-current-buffer source
               (save-restriction
                 (widen)
-                (atomic-change-group (replace-buffer-contents replacement)))))))))))
+                (atomic-change-group
+                 (with-no-warnings
+                   (replace-buffer-contents replacement))))))))))))
 
 ;;;###autoload
 (defun leaner-ts-format-buffer ()
