@@ -1,0 +1,150 @@
+Base b3f4bc0797626cf9d3fa7799d58c634cee686a1b
+Explicit public definitions (no double hyphen), transport methods and features.
+Mode macros also supply the indicated hooks. Private struct accessors excluded.
+
+[leaner-ts-diff.el]
+defun leaner-ts-tactic-diff nil interactive
+provide 'leaner-ts-diff
+
+[leaner-ts-eglot.el]
+defclass leaner-ts-eglot-server (eglot-lsp-server)
+cl-defmethod eglot-client-capabilities ((_server leaner-ts-eglot-server))
+cl-defmethod eglot-initialization-options ((_server leaner-ts-eglot-server))
+cl-defmethod eglot-handle-request ((server leaner-ts-eglot-server) (_method (eql workspace/inlayHint/refresh)))
+cl-defmethod eglot-handle-notification ((server leaner-ts-eglot-server) (_method (eql $/lean/fileProgress)) &key textDocument processing &allow-other-keys)
+cl-defmethod eglot-handle-notification (:after ((server leaner-ts-eglot-server) (_method (eql textDocument/publishDiagnostics)) &key uri &allow-other-keys))
+cl-defmethod leaner-ts-lsp-live-p ((connection leaner-ts-eglot-server))
+cl-defmethod leaner-ts-lsp-document ((_connection leaner-ts-eglot-server))
+cl-defmethod leaner-ts-lsp-uri-to-path ((_connection leaner-ts-eglot-server) uri)
+cl-defmethod leaner-ts-lsp-request ((connection leaner-ts-eglot-server) method params &optional timeout)
+cl-defmethod leaner-ts-lsp-request-async ((connection leaner-ts-eglot-server) method params success error)
+cl-defmethod leaner-ts-lsp-notify ((connection leaner-ts-eglot-server) method params)
+defun leaner-ts-eglot-ensure (&optional command) interactive
+provide 'leaner-ts-eglot
+
+[leaner-ts-ide.el]
+defun leaner-ts-leansail-ensure nil interactive
+defun leaner-ts-format-buffer nil interactive
+defun leaner-ts-fix-source nil interactive
+defun leaner-ts-flymake (report &rest _args)
+define-minor-mode leaner-ts-leanwake-mode (&optional arg) hook=leaner-ts-leanwake-mode-hook
+provide 'leaner-ts-ide
+
+[leaner-ts-infoview.el]
+defcustom leaner-ts-infoview-delay
+defcustom leaner-ts-infoview-start-function
+defcustom leaner-ts-infoview-goal-first
+defcustom leaner-ts-infoview-hide-type-assumptions
+defcustom leaner-ts-infoview-hide-instance-assumptions
+defcustom leaner-ts-infoview-hide-inaccessible-assumptions
+defcustom leaner-ts-infoview-hide-let-values
+defcustom leaner-ts-infoview-hide-goal-names
+defcustom leaner-ts-infoview-display-action
+defcustom leaner-ts-infoview-folded-sections
+defcustom leaner-ts-infoview-show-all-messages
+defcustom leaner-ts-infoview-hover
+defcustom leaner-ts-infoview-hover-delay
+defface leaner-ts-infoview-hover
+defface leaner-ts-infoview-hover-border
+defvar leaner-ts-infoview-widget-functions
+defface leaner-ts-infoview-section
+defface leaner-ts-infoview-goal-count
+defface leaner-ts-infoview-case
+defface leaner-ts-infoview-hypothesis
+defface leaner-ts-infoview-inaccessible
+defface leaner-ts-infoview-turnstile
+defface leaner-ts-infoview-match
+defface leaner-ts-infoview-selected
+defface leaner-ts-infoview-term-highlight
+define-button-type 'leaner-ts-term
+define-button-type 'leaner-ts-edit
+defvar leaner-ts-infoview-panel-widget-functions
+defface leaner-ts-infoview-code
+defvar-keymap leaner-ts-infoview-mode-map
+defun leaner-ts-infoview-copy-goal (&optional target-only) interactive
+define-derived-mode leaner-ts-infoview-mode special-mode hook=leaner-ts-infoview-mode-hook
+define-minor-mode leaner-ts-infoview-freeze-mode (&optional arg) hook=leaner-ts-infoview-freeze-mode-hook
+defun leaner-ts-infoview nil interactive
+defun leaner-ts-infoview-pin nil interactive
+defvar-keymap leaner-ts-hover-mode-map
+define-derived-mode leaner-ts-hover-mode special-mode hook=leaner-ts-hover-mode-hook
+defun leaner-ts-infoview-search-trace (query) interactive
+defun leaner-ts-infoview-select nil interactive
+defun leaner-ts-infoview-select-mouse (event) interactive
+defun leaner-ts-infoview-clear-selection nil interactive
+defun leaner-ts-infoview-toggle-option (option) interactive
+defun leaner-ts-eldoc-goal (callback &rest _)
+provide 'leaner-ts-infoview
+
+[leaner-ts-input.el]
+defun leaner-ts-insert-symbol (abbreviation) interactive
+defun leaner-ts-symbol-completion-at-point nil
+quail-define-package "Leaner"
+provide 'leaner-ts-input
+
+[leaner-ts-lsp-mode.el]
+cl-defmethod leaner-ts-lsp-live-p ((connection leaner-ts-lsp-mode--connection))
+cl-defmethod leaner-ts-lsp-document ((_connection leaner-ts-lsp-mode--connection))
+cl-defmethod leaner-ts-lsp-uri-to-path ((_connection leaner-ts-lsp-mode--connection) uri)
+cl-defmethod leaner-ts-lsp-request ((connection leaner-ts-lsp-mode--connection) method params &optional timeout)
+cl-defmethod leaner-ts-lsp-request-async ((connection leaner-ts-lsp-mode--connection) method params success error)
+cl-defmethod leaner-ts-lsp-notify ((connection leaner-ts-lsp-mode--connection) method params)
+defun leaner-ts-lsp-mode-ensure nil interactive
+provide 'leaner-ts-lsp-mode
+
+[leaner-ts-lsp.el]
+defvar leaner-ts-lsp-connection-functions
+defvar leaner-ts-lsp-update-functions
+defconst leaner-ts-lsp-client-capabilities
+defconst leaner-ts-lsp-initialization-options
+cl-defgeneric leaner-ts-lsp-live-p (connection)
+cl-defgeneric leaner-ts-lsp-document (connection)
+cl-defgeneric leaner-ts-lsp-uri-to-path (connection uri)
+cl-defgeneric leaner-ts-lsp-request (connection method params &optional timeout)
+cl-defgeneric leaner-ts-lsp-request-async (connection method params success error)
+cl-defgeneric leaner-ts-lsp-notify (connection method params)
+defun leaner-ts-lsp-connected-p nil
+defun leaner-ts-lsp-current nil
+defun leaner-ts-lsp-point-to-position (&optional pos)
+defun leaner-ts-lsp-position-to-point (position)
+defun leaner-ts-lsp-position nil
+defun leaner-ts-lsp-uri-buffer (connection uri)
+defun leaner-ts-lsp-visit-location (connection location)
+defun leaner-ts-lsp-file-progress (buffer processing)
+defun leaner-ts-lsp-diagnostics-changed (buffer)
+defun leaner-ts-lsp-reconnect-error-p (error)
+provide 'leaner-ts-lsp
+
+[leaner-ts-mode.el]
+defgroup leaner-ts
+defcustom leaner-ts-indent-offset
+defvar leaner-ts-mode-syntax-table
+defvar-keymap leaner-ts-mode-map
+defun leaner-ts-beginning-of-defun (&optional arg)
+defun leaner-ts-end-of-defun nil
+cl-defmethod project-root ((project (head leaner-ts)))
+defun leaner-ts-install-grammar (&optional directory) interactive
+define-derived-mode leaner-ts-mode prog-mode hook=leaner-ts-mode-hook
+provide 'leaner-ts-mode
+
+[leaner-ts-search.el]
+defcustom leaner-ts-loogle-url
+defun leaner-ts-module-completion-at-point nil
+defun leaner-ts-find-module (&optional refresh) interactive
+defun leaner-ts-search (query) interactive
+provide 'leaner-ts-search
+
+[leaner-ts-symbols.el]
+provide 'leaner-ts-symbols
+
+[leaner-ts-vowls.el]
+cl-defmethod leaner-ts-lsp-live-p ((connection leaner-ts-vowls--connection))
+cl-defmethod leaner-ts-lsp-document ((_connection leaner-ts-vowls--connection))
+cl-defmethod leaner-ts-lsp-uri-to-path ((connection leaner-ts-vowls--connection) uri)
+cl-defmethod leaner-ts-lsp-request ((connection leaner-ts-vowls--connection) method params &optional timeout)
+cl-defmethod leaner-ts-lsp-request-async ((connection leaner-ts-vowls--connection) method params success error)
+cl-defmethod leaner-ts-lsp-notify ((connection leaner-ts-vowls--connection) method params)
+defun leaner-ts-vowls-ensure nil interactive
+provide 'leaner-ts-vowls
+
+auto-mode-alist .lean -> leaner-ts-mode

@@ -1,0 +1,55 @@
+{
+  "base": "b3f4bc0797626cf9d3fa7799d58c634cee686a1b",
+  "environment": "Debian 13 x86_64, Emacs 30.1 -Q --batch -L ., tree-sitter 0.26.11 (ABI 15), pinned leanflat, source Elisp",
+  "dependencies": {
+    "ansi": "584be727097c9e34638d8c6161560de60202fb18",
+    "cort": "8c32160e9462d5214a5c2b9526a1b1c6bed13985",
+    "posframe": "1a6a25c58559ef43821a071c43b23de5cbc3cc3a"
+  },
+  "scope": "Native make test suites with dependencies on load-path. No Keg, lint or Lake integration. Mode-only probe repeats a subset for CI timing.",
+  "timing": "perf_counter_ns around each fresh process including startup, sequential after smoke test",
+  "suites": {
+    "cort": {
+      "args": "-l test/leaner-ts-mode-tests.el -l test/leaner-ts-features-tests.el -f cort-test-run",
+      "tests_per_run": 148,
+      "passed_per_run": 148,
+      "failures": 0,
+      "observed_flakes": 0,
+      "wall_ns": [
+        2228114000,
+        2186385470,
+        2183809953,
+        2191204896,
+        2191013102
+      ]
+    },
+    "ert": {
+      "args": "-l test/leaner-ts-ide-tests.el -f ert-run-tests-batch-and-exit",
+      "tests_per_run": 10,
+      "passed_per_run": 10,
+      "failures": 0,
+      "observed_flakes": 0,
+      "wall_ns": [
+        2338068993,
+        1872160327,
+        1766498523,
+        1800601407,
+        1674463887
+      ]
+    },
+    "mode_probe": {
+      "args": "-l test/leaner-ts-mode-tests.el -f cort-test-run",
+      "tests_per_run": 57,
+      "passed_per_run": 57,
+      "failures": 0,
+      "observed_flakes": 0,
+      "wall_ns": [
+        104702335,
+        101484768,
+        108542069,
+        93168768,
+        94080672
+      ]
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "base": "b3f4bc0797626cf9d3fa7799d58c634cee686a1b",
+  "stage": 1,
+  "findings": [
+    {
+      "id": "S1",
+      "kind": "bug",
+      "location": "leaner-ts-search.el:61-62,100-103",
+      "trigger": "Stub process-file to insert /nonexistent: and return 0, then call (leaner-ts--modules t default-directory) on Linux.",
+      "observed": "parse-colon-path includes nil for the trailing empty element. expand-file-name signals (wrong-type-argument stringp nil). The completion handler suppresses the error and loses all candidates.",
+      "expected": "Handle empty path elements explicitly and retain valid library and project entries.",
+      "verification": "Repeat with leading, interior and trailing empty elements and one real project source."
+    },
+    {
+      "id": "S2",
+      "kind": "bug",
+      "location": "leaner-ts-search.el:38-46,64-76,116-119",
+      "trigger": "Create a package with srcDir = \"src\", library Foo, src/Foo.lean and .lake/build/lib/lean/Foo.olean. Stub lake env printenv LEAN_PATH to print .lake/build/lib/lean and return 0. Refresh the index at the package root.",
+      "observed": "Foo maps to nonexistent Foo.lean at the root. The readable source is indexed as src.Foo. Selecting Foo fails the readability check.",
+      "expected": "Resolve Foo to src/Foo.lean using the library source root.",
+      "verification": "Reproduced with temporary files and a simulated Lake path. Verify against a built non-default srcDir package and a default layout."
+    },
+    {
+      "id": "T1",
+      "kind": "weak assertion",
+      "location": "test/leaner-ts-features-tests.el:796-827",
+      "trigger": "After loading both Cort files, evaluate (advice-add 'leaner-ts--modules :filter-return #'ignore) before cort-test-run in a disposable Emacs.",
+      "observed": "148/148 still pass. Both directory scans return nil in the fixture. The equality check accepts two empty results even if every return value is discarded.",
+      "expected": "Preserve the meaningful scan counts and assert a specific nonempty mapping in both buffers and after refresh.",
+      "verification": "Supply a known .lean source and check that discarding the returned table fails the test."
+    },
+    {
+      "id": "T2",
+      "kind": "weak assertion",
+      "location": "test/leaner-ts-features-tests.el:739-753",
+      "trigger": "Advise leaner-ts--modules before entry to signal an unrelated error, bypassing the missing Lake process-file stub.",
+      "observed": "module-capf-no-project-2 still passes because the handler catches any error. The separate cache test detects the injected error.",
+      "expected": "Also assert outside the handler that the stub saw the expected Lake invocation.",
+      "verification": "The missing executable case should pass, while an error before process-file should fail the new assertion."
+    }
+  ]
+}
