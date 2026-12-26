@@ -103,18 +103,19 @@
   (jsonrpc-notify connection method params))
 
 ;;;###autoload
-(defun leaner-ts-eglot-ensure ()
-  "Start or join the Lean language server for the current Lake project."
+(defun leaner-ts-eglot-ensure (&optional command)
+  "Start or join the Lean language server for the current Lake project.
+Use COMMAND when supplied, defaulting to Lake."
   (interactive)
   (unless (fboundp 'eglot-semantic-tokens-mode)
     (user-error "Install Eglot 1.20 or newer from GNU ELPA"))
   (unless (derived-mode-p 'leaner-ts-mode)
     (user-error "This command requires a Lean source buffer"))
-  (unless (executable-find "lake")
+  (unless (or command (executable-find "lake"))
     (user-error "Lake must be available on exec-path; enter the project's development environment"))
   (unless (eglot-current-server)
     (eglot '(leaner-ts-mode) (project-current t) 'leaner-ts-eglot-server
-           '("lake" "serve") '("lean4"))))
+           (or command '("lake" "serve")) '("lean4"))))
 
 (provide 'leaner-ts-eglot)
 

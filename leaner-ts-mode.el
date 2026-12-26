@@ -47,6 +47,12 @@
 (autoload 'leaner-ts-lsp-mode-ensure "leaner-ts-lsp-mode" nil t)
 (autoload 'leaner-ts-vowls-ensure "leaner-ts-vowls" nil t)
 (autoload 'leaner-ts-infoview "leaner-ts-infoview" nil t)
+(autoload 'leaner-ts-tactic-diff "leaner-ts-diff" nil t)
+(autoload 'leaner-ts-leansail-ensure "leaner-ts-ide" nil t)
+(autoload 'leaner-ts-format-buffer "leaner-ts-ide" nil t)
+(autoload 'leaner-ts-fix-source "leaner-ts-ide" nil t)
+(autoload 'leaner-ts-flymake "leaner-ts-ide")
+(autoload 'leaner-ts-leanwake-mode "leaner-ts-ide" nil t)
 (autoload 'leaner-ts-search "leaner-ts-search" nil t)
 (autoload 'leaner-ts-find-module "leaner-ts-search" nil t)
 (autoload 'leaner-ts-module-completion-at-point "leaner-ts-search")
@@ -95,6 +101,7 @@
   "C-c C-c" #'compile
   "C-c C-e" #'leaner-ts-eglot-ensure
   "C-c C-g" #'leaner-ts-infoview
+  "C-c C-d" #'leaner-ts-tactic-diff
   "C-c C-i" #'leaner-ts-insert-symbol
   "C-c C-s" #'leaner-ts-search
   "C-c C-m" #'leaner-ts-find-module)

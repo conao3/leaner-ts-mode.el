@@ -185,6 +185,49 @@ When using an existing Emacs daemon, make Lake available in that daemon's
 On Emacs versions using =trusted-content=, configure your own Lean project as
 a trusted directory to enable automatic Flymake checks.
 
+** Comparing proof states
+
+With a Lean server connected, put point on a tactic and press =C-c C-d=
+(=leaner-ts-tactic-diff=). For example, on =intro h= the view shows the
+new hypothesis and the change from an implication to its conclusion.
+Removed lines start with =-= and added lines with =+=. The view pairs
+identical goals first, then matches remaining goals by case name or, for
+unnamed goals, by order. A split can close one goal and add several cases.
+
+The command uses the current line, separating inline tactics at =by= and
+semicolons and excluding trailing line comments. For a multiline tactic
+or a nested expression, select the exact tactic first. Lean supplies the
+states at the two boundaries. An unavailable state leaves the view alone.
+
+** Optional Lean tools
+
+Each command looks up its executable on =exec-path= for local buffers.
+Install only the tools you use. The default server remains =lake serve=.
+
+- Run =M-x leaner-ts-leansail-ensure= before starting another server to
+  connect Eglot to =leansail serve= over standard I/O. An existing Eglot
+  connection is reused.
+- Run =M-x leaner-ts-format-buffer= to format with =leanwisp=.
+- Run =M-x leaner-ts-fix-source= to apply the fixes that =leankeel=
+  verifies by re-elaboration. Rejected suggestions are left out.
+- Enable =M-x leaner-ts-leanwake-mode= to profile the saved file in its
+  Lake project on activation and after each save. The mode line shows
+  elaboration in progress, elapsed time or errors. Editing clears it.
+
+Formatting and fixing send the whole buffer over standard input, including
+unsaved edits. They update the buffer asynchronously in one undo step and
+leave saving to you. Editing while a tool runs discards its result.
+
+To add =leankeel= diagnostics to Flymake in trusted projects, use:
+
+#+begin_src emacs-lisp
+  (add-hook 'leaner-ts-mode-hook
+            (lambda ()
+              (when (executable-find "leankeel")
+                (add-hook 'flymake-diagnostic-functions #'leaner-ts-flymake nil t)
+                (flymake-mode 1))))
+#+end_src
+
 ** Symbols and modules
 
 Type =\alpha= then complete at point (=C-M-i=) to insert =α=. Alternatively,

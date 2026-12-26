@@ -127,6 +127,13 @@
           (goto-char (point-min)) (search-forward "constructor")
           (setq info (leaner-ts-infoview))
           (leaner-ts-test--await (lambda () (with-current-buffer info leaner-ts--info-session)) "initial infoview")
+          (leaner-ts-tactic-diff)
+          (leaner-ts-test--await (lambda () (get-buffer "*Lean tactic diff*")) "tactic diff")
+          (with-current-buffer "*Lean tactic diff*"
+            (push (and (string-match-p "^- ⊢ q ∧ p" (buffer-string))
+                       (string-match-p "^[+] ⊢ q$" (buffer-string))
+                       (string-match-p "^[+] ⊢ p$" (buffer-string)) t) checks)
+            (kill-buffer))
           (when use-vowls
             (leaner-ts-test--await (lambda () (zerop (buffer-local-value 'leaner-ts--processing source)))
                                    "Lean file progress")
@@ -309,7 +316,7 @@
       (delete-file lsp-session-file))))
 
 (cort-deftest leaner-ts-mode/real-server
-  '((:eq (leaner-ts-test--integration) 20)))
+  '((:eq (leaner-ts-test--integration) 21)))
 
 (cort-deftest leaner-ts-mode/real-server-lsp-mode
   '((:eq (leaner-ts-test--lsp-mode-integration) 6)))
@@ -317,6 +324,6 @@
 (when (and (version<= "31.1" emacs-version)
            (locate-library "vow") (locate-library "vowls"))
   (cort-deftest leaner-ts-mode/real-server-vowls
-    '((:eq (leaner-ts-test--integration t) 21))))
+    '((:eq (leaner-ts-test--integration t) 22))))
 
 ;;; leaner-ts-integration-tests.el ends here

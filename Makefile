@@ -30,6 +30,7 @@ lint:
 .PHONY: test
 test: build
 	keg exec $(EMACS) --batch -L . -l test/$(PACKAGE_NAME)-tests.el -l test/leaner-ts-features-tests.el -f cort-test-run
+	keg exec $(EMACS) --batch -L . -l test/leaner-ts-ide-tests.el -f ert-run-tests-batch-and-exit
 
 .PHONY: integration
 integration: test-deps build
