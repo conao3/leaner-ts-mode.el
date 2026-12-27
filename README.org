@@ -32,7 +32,7 @@ Compile the pinned =tree-sitter-lean-flat= grammar once after installation:
 M-x leaner-ts-install-grammar
 #+end_src
 
-Open any =.lean= file in a Lake project, press =C-c C-e= to start Eglot, and press =C-c C-g= to open the goal infoview.
+Open any =.lean= file in a Lake project, press =C-c C-e= to start Eglot, and press =C-c C-v= to open the goal infoview.
 
 [[file:docs/assets/infoview.png]]
 
@@ -43,7 +43,7 @@ Open any =.lean= file in a Lake project, press =C-c C-e= to start Eglot, and pre
 | Key | Command |
 |-----+---------|
 | =C-c C-e= | Connect Eglot to the Lean 4 language server |
-| =C-c C-g= | Toggle the Lean 4 goal infoview |
+| =C-c C-v= | Toggle the Lean 4 goal infoview |
 | =C-c C-d= | Display tactic diff at point |
 | =C-c C-i= | Insert a Lean Unicode symbol abbreviation |
 | =C-c C-s= | Search declarations (including Loogle) |

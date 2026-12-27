@@ -100,7 +100,7 @@
   :doc "Keymap for `leaner-ts-mode'."
   "C-c C-c" #'compile
   "C-c C-e" #'leaner-ts-eglot-ensure
-  "C-c C-g" #'leaner-ts-infoview
+  "C-c C-v" #'leaner-ts-infoview
   "C-c C-d" #'leaner-ts-tactic-diff
   "C-c C-i" #'leaner-ts-insert-symbol
   "C-c C-s" #'leaner-ts-search

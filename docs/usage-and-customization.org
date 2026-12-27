@@ -5,7 +5,7 @@ Detailed proof editing workflows, optional Lean tools, and customization options
 
 ** Writing proofs
 
-Start the server with =C-c C-e=, then open the infoview with =C-c C-g=; it
+Start the server with =C-c C-e=, then open the infoview with =C-c C-v=; it
 opens to the right of the source. Moving through a proof updates it after an
 idle delay, and it also refreshes when Lean reports new diagnostics or
 progress. The view has the sections of the VS Code infoview: =Tactic state=

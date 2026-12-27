@@ -310,4 +310,8 @@
 (cort-deftest leaner-ts-mode/project
   '((:equal (leaner-ts-test--lake-project) '(t t t))))
 
+(cort-deftest leaner-ts-mode/keymap
+  '((:eq (lookup-key leaner-ts-mode-map (kbd "C-c C-v")) #'leaner-ts-infoview)
+    (:eq (lookup-key leaner-ts-mode-map (kbd "C-c C-g")) nil)))
+
 ;;; leaner-ts-mode-tests.el ends here
