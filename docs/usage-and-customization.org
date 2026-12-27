@@ -1,0 +1,198 @@
+#+title: leaner-ts-mode.el Usage and Customization
+#+author: conao3
+
+Detailed proof editing workflows, optional Lean tools, and customization options for ~leaner-ts-mode.el~. See [[file:../README.org][README.org]] for quick start.
+
+** Writing proofs
+
+Start the server with =C-c C-e=, then open the infoview with =C-c C-g=; it
+opens to the right of the source. Moving through a proof updates it after an
+idle delay, and it also refreshes when Lean reports new diagnostics or
+progress. The view has the sections of the VS Code infoview: =Tactic state=
+(the number of goals, each =case= with its hypotheses and =⊢= goal),
+=Expected type=, =Messages= on the cursor line, and =All messages= of the
+file, nearest first.
+
+The screenshots use small sample proofs, Mathlib for the widget, and the
+=modus-operandi= theme.
+
+#+html: <p align="center"><img src="docs/assets/infoview.png" alt="The infoview beside a Lean proof, with two goals and the messages folded" width="836"></p>
+
+Move point onto a term to highlight the whole subexpression and see
+=expression : type= and its documentation through ElDoc; =RET= or =M-.=
+visits its definition when Lean provides a location.
+
+Rest the mouse on a term to see the same in a popup. Terms in the popup open
+their own popups, and clicking one visits its definition in the source window.
+
+#+html: <p align="center"><img src="docs/assets/infoview-hover.png" alt="A hover popup over the hypothesis p ∧ q, showing And p q : Prop and the documentation of And" width="836"></p>
+
+Each message shows its
+severity and a =File:line:column= button that jumps to the source. A
+suggestion from =exact?=, =simp?= and similar tactics shows an =[apply]=
+button that replaces the tactic in the source. =▶= expands a trace, and =s=
+on a message searches its traces: Lean highlights the matches and expands the
+traces that contain them, and an empty search restores the message.
+
+Widgets appear as sections between the expected type and the messages. Emacs
+draws them without JavaScript: =#html= output and the components that
+ProofWidgets returns (edit links, interactive code and expressions, filtered
+lists, Markdown), SVG as images in graphical frames, and the widgets built
+with =mk_rpc_widget%=, whose Lean RPC method the infoview calls. Selection
+panels such as Mathlib's =conv?= and =rw??= take the subexpressions you
+select: =m= or =S-mouse-1= on a subexpression of a goal
+toggles its selection, =U= clears it, and moving in the source starts a new
+selection. A link such as =Generate conv= or a rewrite suggestion edits the
+source and selects the part to continue from.
+
+#+html: <p align="center"><img src="docs/assets/infoview-widget.png" alt="Mathlib's conv? panel with the subexpression (b + a) selected and its Generate conv link" width="836"></p>
+=TAB= moves between buttons.
+
+In the infoview, =g= refreshes, =f= freezes or resumes automatic updates,
+=p= creates a separate view pinned to that source location, and =t= toggles a
+display option for that view. The section and =case= headings fold with the
+Outline buttons and commands, the view keeps folded headings across updates,
+and Imenu navigates the headings. Press =w= on a case, hypothesis, or goal
+to copy the displayed goal and its context as plain text, even if the case
+is folded. =C-u w= copies only the target expression. Both commands also work
+in the =Expected type= section. Closing a view releases its remote references
+and timers.
+
+Eglot supplies =M-.= in source buffers, =M-x eglot-rename=,
+=M-x eglot-code-actions=, and Flymake diagnostics. Use
+=M-x eglot-semantic-tokens-mode= and =M-x eglot-inlay-hints-mode= for those
+Eglot features. The mode handles Lean's inlay-hint refresh requests and keeps
+lexical highlighting for =sorry= and =admit=.
+
+To start Eglot automatically, add the following to your configuration:
+
+#+begin_src emacs-lisp
+  (add-hook 'leaner-ts-mode-hook #'leaner-ts-eglot-ensure)
+#+end_src
+
+To use lsp-mode instead, start the server with =M-x leaner-ts-lsp-mode-ensure=
+and let the infoview start it too:
+
+#+begin_src emacs-lisp
+  (setq leaner-ts-infoview-start-function #'leaner-ts-lsp-mode-ensure)
+  (add-hook 'leaner-ts-mode-hook #'leaner-ts-lsp-mode-ensure)
+#+end_src
+
+On Emacs 31.1 or newer, install [[https://github.com/conao3/vow.el][vow]] first and then [[https://github.com/conao3/vowls.el][vowls]].
+Start the server with =M-x leaner-ts-vowls-ensure=. Use this command in
+the hook too, since it registers Lean's capabilities and notification
+handler before calling =vowls-ensure=.
+
+#+begin_src emacs-lisp
+  (setq leaner-ts-infoview-start-function #'leaner-ts-vowls-ensure)
+  (add-hook 'leaner-ts-mode-hook #'leaner-ts-vowls-ensure)
+#+end_src
+
+When using an existing Emacs daemon, make Lake available in that daemon's
+=exec-path= and =PATH=. The Nix launcher supplies Lean, Lake, and a C compiler.
+On Emacs versions using =trusted-content=, configure your own Lean project as
+a trusted directory to enable automatic Flymake checks.
+
+** Comparing proof states
+
+With a Lean server connected, put point on a tactic and press =C-c C-d=
+(=leaner-ts-tactic-diff=). For example, on =intro h= the view shows the
+new hypothesis and the change from an implication to its conclusion.
+Removed lines start with =-= and added lines with =+=. The view pairs
+identical goals first, then matches remaining goals by case name or, for
+unnamed goals, by order. A split can close one goal and add several cases.
+
+The command uses the current line, separating inline tactics at =by= and
+semicolons and excluding trailing line comments. For a multiline tactic
+or a nested expression, select the exact tactic first. Lean supplies the
+states at the two boundaries. An unavailable state leaves the view alone.
+
+** Optional Lean tools
+
+Each command looks up its executable on =exec-path= for local buffers.
+Install only the tools you use. The default server remains =lake serve=.
+
+- Run =M-x leaner-ts-leansail-ensure= before starting another server to
+  connect Eglot to =leansail serve= over standard I/O. An existing Eglot
+  connection is reused.
+- Run =M-x leaner-ts-format-buffer= to format with =leanwisp=.
+- Run =M-x leaner-ts-fix-source= to apply the fixes that =leankeel=
+  verifies by re-elaboration. Rejected suggestions are left out.
+- Enable =M-x leaner-ts-leanwake-mode= to profile the saved file in its
+  Lake project on activation and after each save. The mode line shows
+  elaboration in progress, elapsed time or errors. Editing clears it.
+
+Formatting and fixing send the whole buffer over standard input, including
+unsaved edits. They update the buffer asynchronously in one undo step and
+leave saving to you. Editing while a tool runs discards its result.
+
+To add =leankeel= diagnostics to Flymake in trusted projects, use:
+
+#+begin_src emacs-lisp
+  (add-hook 'leaner-ts-mode-hook
+            (lambda ()
+              (when (executable-find "leankeel")
+                (add-hook 'flymake-diagnostic-functions #'leaner-ts-flymake nil t)
+                (flymake-mode 1))))
+#+end_src
+
+** Symbols and modules
+
+Type =\alpha= then complete at point (=C-M-i=) to insert =α=. Alternatively,
+use =M-x set-input-method RET Leaner= and type the same abbreviation; =C-\=
+then toggles the method. Templates such as =\<>= insert paired delimiters
+and position the cursor inside them. =C-c C-i= offers the same table with
+the Unicode character and name in its annotations.
+
+Module completion is active after =import=. =C-c C-m= opens a module's source;
+use a prefix argument to rebuild the module index after adding files or
+dependencies. The index combines the project's source files and Lake's
+=LEAN_PATH=. Source lookup uses Lake's =LEAN_SRC_PATH=, which includes custom
+=srcDir= settings, then standard Lake and Lean toolchain layouts.
+
+=C-c C-s= asks Loogle asynchronously. Select a result grouped by module and
+annotated with its type to insert its name. The search service covers its
+own library snapshot; Lean checks the inserted name in your local project.
+
+* Customize
+
+=leaner-ts-indent-offset= controls the indentation width (default: 2).
+=treesit-font-lock-level= selects the amount of syntax highlighting.
+=leaner-ts-infoview-delay= controls the idle update delay (default: 0.3 seconds).
+=leaner-ts-infoview-start-function= starts the server when the infoview finds
+none (default: =leaner-ts-eglot-ensure=); the view fills once the server is
+ready.
+=leaner-ts-infoview-hover= shows the popup for the term under the mouse
+(default: t; nil turns it off), and =leaner-ts-infoview-hover-delay= is how
+long the mouse rests before it appears (default: 0.3 seconds). The popup
+needs a graphical frame.
+
+These infoview options default to nil, except =leaner-ts-infoview-show-all-messages=
+(default: t); =t= in an infoview toggles them for that view:
+
+- =leaner-ts-infoview-goal-first=: display each goal before its assumptions.
+- =leaner-ts-infoview-hide-type-assumptions=: hide assumptions that are types.
+- =leaner-ts-infoview-hide-instance-assumptions=: hide instance assumptions.
+- =leaner-ts-infoview-hide-inaccessible-assumptions=: hide names with =✝=.
+- =leaner-ts-infoview-hide-let-values=: hide the values of =let= assumptions.
+- =leaner-ts-infoview-hide-goal-names=: hide case names such as =case left=.
+- =leaner-ts-infoview-show-all-messages=: list every message of the file.
+
+=leaner-ts-infoview-widget-functions= and
+=leaner-ts-infoview-panel-widget-functions= map Lean widget module names to
+Emacs renderers for widgets that need their own drawing.
+=leaner-ts-loogle-url= selects the Loogle JSON endpoint.
+
+=leaner-ts-infoview-display-action= places a new infoview (default: a window
+to the right); =display-buffer-alist= overrides it.
+=leaner-ts-infoview-folded-sections= lists the sections that start folded
+(default: =All messages=). The faces =leaner-ts-infoview-section=,
+=leaner-ts-infoview-goal-count=, =leaner-ts-infoview-case=,
+=leaner-ts-infoview-hypothesis=, =leaner-ts-infoview-inaccessible=,
+=leaner-ts-infoview-turnstile= and =leaner-ts-infoview-term-highlight= style
+the view; =leaner-ts-infoview-hover= and =leaner-ts-infoview-hover-border=
+color the popup.
+
+For a
+one-line goal in source-buffer ElDoc, add =leaner-ts-eldoc-goal= to that
+buffer's =eldoc-documentation-functions= after loading =leaner-ts-infoview=.

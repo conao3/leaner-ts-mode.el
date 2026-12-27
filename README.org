@@ -6,338 +6,61 @@
 
 #+html: <p align="center"><a href="https://github.com/conao3/leaner-ts-mode.el/actions/workflows/ci.yml"><img src="https://github.com/conao3/leaner-ts-mode.el/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/leaner-ts-mode.el" alt="License: GPL-3.0"></a> <a href="leaner-ts-mode.el"><img src="https://img.shields.io/badge/Emacs-30.1%2B-7F5AB6" alt="Emacs 30.1+"></a> <a href="https://elispore.conao3.com/?q=repo:conao3/leaner-ts-mode.el"><img src="https://img.shields.io/badge/elispore-leaner--ts--mode.el-c96442" alt="Elispore"></a> <a href="https://github.com/conao3/leaner-ts-mode.el/stargazers"><img src="https://img.shields.io/github/stars/conao3/leaner-ts-mode.el?style=flat" alt="GitHub stars"></a></p>
 
-#+html: <p align="center"><a href="#install">Install</a> | <a href="#usage">Usage</a> | <a href="#writing-proofs">Writing proofs</a> | <a href="#customize">Customize</a> | <a href="#contribution">Contribution</a> | <a href="#license">License</a></p>
+#+html: <p align="center"><a href="#quick-start">Quick start</a> | <a href="#keybindings">Keybindings</a> | <a href="#documentation">Documentation</a> | <a href="#license">License</a></p>
 
 #+html: <h1>leaner-ts-mode.el</h1>
 
-* Description
-Lean 4 editing with [[https://github.com/lua-vr/tree-sitter-lean-flat][tree-sitter-lean-flat]] and Emacs facilities.
+Editing Lean 4 proofs in Emacs often depends on regex-based font-lock and external editor setups to inspect tactic states. =leaner-ts-mode.el= provides a tree-sitter powered Lean 4 major mode for Emacs 30.1+ with a native infoview, interactive widgets, hover popups via =posframe=, tactic diff, and Lake =project.el= discovery. It works with Eglot 1.20+, =lsp-mode=, or =vowls=.
 
-- Font-lock for comments, documentation, keywords, literals, declaration names,
-  attributes, and =sorry=/=admit=.
-- Indentation for =by=, =do=, =where=, =calc=, match branches, focus dots,
-  and delimiters.
-- =beginning-of-defun= / =end-of-defun=, qualified names in Imenu,
-  =which-function-mode=, and =outline-minor-mode=.
-- Nested Lake project discovery through project.el and =C-c C-c= to build.
-- Official Lean Unicode abbreviations through Quail, completion at point,
-  and an annotated symbol picker, including cursor positions in templates.
-- Eglot integration for completion, ElDoc, xref, Flymake, code actions,
-  rename, semantic tokens, inlay-hint refresh, and processing progress.
-- Integration with lsp-mode and vowls for the native infoview.
-- A native interactive goals view with hypotheses, expected types, messages,
-  all messages of the file, term inspection, definition buttons, applicable
-  =Try this= suggestions, lazy traces, display filters, freezing, and pinned
-  views.
-- Loogle search and module completion with completion categories and grouping.
+* Quick start
 
-Requires Emacs 30.1 or newer with tree-sitter support. Syntax editing works
-without a Lean process. Declaration boundaries and indentation use lexical
-layout; explicit proof indentation is preserved. User-defined commands and
-notation can require manual indentation.
-
-Server features require Lean/Lake and one of the following clients
-
-- Eglot 1.20 or newer
-- lsp-mode
-- vowls (Emacs 31.1 or newer)
-
-On Emacs 30, install a current Eglot from GNU ELPA. The editing mode, symbol
-input, and infoview load no LSP client until you start a server.
-
-The name =leaner= is derived from =lean= (like =rustic= or =jsonian=) to
-keep =lean= easy to find via =M-x= while reflecting a leaner, Emacs-native
-design without colliding with existing Lean packages; =-ts-mode= follows
-Emacs's tree-sitter major mode convention.
-
-* Install
-leaner-ts-mode needs Emacs 30.1 and [[https://github.com/tumashu/posframe][posframe]] from GNU ELPA, which the
-package manager installs with it.  Install it from GitHub with [[https://github.com/conao3/leaf.el][leaf.el]]:
+Requires Emacs 30.1+ with tree-sitter support, =posframe= 1.5.4+, and a Lean 4 toolchain (=lake= / =lean=). Install from GitHub via =:vc= (not on MELPA yet):
 
 #+begin_src emacs-lisp
-  (leaf leaner-ts-mode
-    :vc (:url "https://github.com/conao3/leaner-ts-mode.el"))
+(use-package posframe
+  :ensure t)
+
+(use-package leaner-ts-mode
+  :after posframe
+  :vc (:url "https://github.com/conao3/leaner-ts-mode.el")
+  :mode "\\.lean\\'")
 #+end_src
 
-The same works with =use-package= =:vc= or =package-vc-install=.  To use a
-local clone, add it and posframe to =load-path= and =(require 'leaner-ts-mode)=.
+Compile the pinned =tree-sitter-lean-flat= grammar once after installation:
 
-Run =M-x leaner-ts-install-grammar= once, then open a =.lean= file. The command
-fetches the tested grammar commit =d3c99bdcfad217d289bc513c51e6f825fcf9484f=
-and compiles it with Emacs' grammar builder. Git and a C compiler must be
-available to Emacs. The grammar is loaded as =leanflat= with its own library
-name, so it can coexist with a different grammar registered as =lean=.
-
-The mode validates the grammar's token schema before enabling editing features.
-
-The Nix launcher supplies the tested grammar directly:
-
-#+begin_src shell
-  nix run . -- /path/to/lean-getting-started/src/01-basics/Basics.lean
+#+begin_src text
+M-x leaner-ts-install-grammar
 #+end_src
 
-* Usage
+Open any =.lean= file in a Lake project, press =C-c C-e= to start Eglot, and press =C-c C-g= to open the goal infoview.
 
-| Command | Behavior |
-|---------+----------|
-| =TAB= / =C-M-\= | Indent a line / region |
-| =M-;= | Comment or uncomment |
-| =C-M-a= / =C-M-e= | Move to a declaration's beginning / end |
-| =M-x imenu= | Jump to a qualified declaration name |
-| =M-x outline-minor-mode= | Fold declaration and namespace headings |
-| =C-c C-c= | Run =lake build= in the nearest Lake project |
-| =C-c C-e= | Start or join the project's Lean server |
-| =C-c C-g= | Display goals, expected type, and messages |
-| =C-c C-i= | Pick a Unicode symbol by abbreviation |
-| =C-c C-s= | Search Loogle and insert a declaration name |
-| =C-c C-m= | Find a module's source |
+[[file:docs/assets/infoview.png]]
 
-Try the small projects in [[https://github.com/conao3/lean-getting-started][lean-getting-started]] while exercising these commands.
-Each practice directory is detected as its own Lake project.
+[[file:docs/assets/infoview-hover.png]]
 
-** Writing proofs
+* Keybindings
 
-Start the server with =C-c C-e=, then open the infoview with =C-c C-g=; it
-opens to the right of the source. Moving through a proof updates it after an
-idle delay, and it also refreshes when Lean reports new diagnostics or
-progress. The view has the sections of the VS Code infoview: =Tactic state=
-(the number of goals, each =case= with its hypotheses and =⊢= goal),
-=Expected type=, =Messages= on the cursor line, and =All messages= of the
-file, nearest first.
+| Key | Command |
+|-----+---------|
+| =C-c C-e= | Connect Eglot to the Lean 4 language server |
+| =C-c C-g= | Toggle the Lean 4 goal infoview |
+| =C-c C-d= | Display tactic diff at point |
+| =C-c C-i= | Insert a Lean Unicode symbol abbreviation |
+| =C-c C-s= | Search declarations (including Loogle) |
+| =C-c C-m= | Find and jump to a Lean module |
+| =C-c C-c= | Compile the current Lake project |
 
-The screenshots use small sample proofs, Mathlib for the widget, and the
-=modus-operandi= theme.
+Core features include:
 
-#+html: <p align="center"><img src="docs/assets/infoview.png" alt="The infoview beside a Lean proof, with two goals and the messages folded" width="836"></p>
+- Tree-sitter syntax highlighting, structural navigation, and indentation using =tree-sitter-lean-flat=.
+- Native infoview with live tactic goals, interactive widgets, and =posframe= hover popups.
+- Automatic Lake project root detection for =project.el=.
+- Works with Eglot 1.20+, =lsp-mode=, and =vowls=, plus optional companion tools (=leansail=, =leanwisp=, =leankeel=, =leanwake=).
 
-Move point onto a term to highlight the whole subexpression and see
-=expression : type= and its documentation through ElDoc; =RET= or =M-.=
-visits its definition when Lean provides a location.
+* Documentation
 
-Rest the mouse on a term to see the same in a popup. Terms in the popup open
-their own popups, and clicking one visits its definition in the source window.
-
-#+html: <p align="center"><img src="docs/assets/infoview-hover.png" alt="A hover popup over the hypothesis p ∧ q, showing And p q : Prop and the documentation of And" width="836"></p>
-
-Each message shows its
-severity and a =File:line:column= button that jumps to the source. A
-suggestion from =exact?=, =simp?= and similar tactics shows an =[apply]=
-button that replaces the tactic in the source. =▶= expands a trace, and =s=
-on a message searches its traces: Lean highlights the matches and expands the
-traces that contain them, and an empty search restores the message.
-
-Widgets appear as sections between the expected type and the messages. Emacs
-draws them without JavaScript: =#html= output and the components that
-ProofWidgets returns (edit links, interactive code and expressions, filtered
-lists, Markdown), SVG as images in graphical frames, and the widgets built
-with =mk_rpc_widget%=, whose Lean RPC method the infoview calls. Selection
-panels such as Mathlib's =conv?= and =rw??= take the subexpressions you
-select: =m= or =S-mouse-1= on a subexpression of a goal
-toggles its selection, =U= clears it, and moving in the source starts a new
-selection. A link such as =Generate conv= or a rewrite suggestion edits the
-source and selects the part to continue from.
-
-#+html: <p align="center"><img src="docs/assets/infoview-widget.png" alt="Mathlib's conv? panel with the subexpression (b + a) selected and its Generate conv link" width="836"></p>
-=TAB= moves between buttons.
-
-In the infoview, =g= refreshes, =f= freezes or resumes automatic updates,
-=p= creates a separate view pinned to that source location, and =t= toggles a
-display option for that view. The section and =case= headings fold with the
-Outline buttons and commands, the view keeps folded headings across updates,
-and Imenu navigates the headings. Press =w= on a case, hypothesis, or goal
-to copy the displayed goal and its context as plain text, even if the case
-is folded. =C-u w= copies only the target expression. Both commands also work
-in the =Expected type= section. Closing a view releases its remote references
-and timers.
-
-Eglot supplies =M-.= in source buffers, =M-x eglot-rename=,
-=M-x eglot-code-actions=, and Flymake diagnostics. Use
-=M-x eglot-semantic-tokens-mode= and =M-x eglot-inlay-hints-mode= for those
-Eglot features. The mode handles Lean's inlay-hint refresh requests and keeps
-lexical highlighting for =sorry= and =admit=.
-
-To start Eglot automatically, add the following to your configuration:
-
-#+begin_src emacs-lisp
-  (add-hook 'leaner-ts-mode-hook #'leaner-ts-eglot-ensure)
-#+end_src
-
-To use lsp-mode instead, start the server with =M-x leaner-ts-lsp-mode-ensure=
-and let the infoview start it too:
-
-#+begin_src emacs-lisp
-  (setq leaner-ts-infoview-start-function #'leaner-ts-lsp-mode-ensure)
-  (add-hook 'leaner-ts-mode-hook #'leaner-ts-lsp-mode-ensure)
-#+end_src
-
-On Emacs 31.1 or newer, install [[https://github.com/conao3/vow.el][vow]] first and then [[https://github.com/conao3/vowls.el][vowls]].
-Start the server with =M-x leaner-ts-vowls-ensure=. Use this command in
-the hook too, since it registers Lean's capabilities and notification
-handler before calling =vowls-ensure=.
-
-#+begin_src emacs-lisp
-  (setq leaner-ts-infoview-start-function #'leaner-ts-vowls-ensure)
-  (add-hook 'leaner-ts-mode-hook #'leaner-ts-vowls-ensure)
-#+end_src
-
-When using an existing Emacs daemon, make Lake available in that daemon's
-=exec-path= and =PATH=. The Nix launcher supplies Lean, Lake, and a C compiler.
-On Emacs versions using =trusted-content=, configure your own Lean project as
-a trusted directory to enable automatic Flymake checks.
-
-** Comparing proof states
-
-With a Lean server connected, put point on a tactic and press =C-c C-d=
-(=leaner-ts-tactic-diff=). For example, on =intro h= the view shows the
-new hypothesis and the change from an implication to its conclusion.
-Removed lines start with =-= and added lines with =+=. The view pairs
-identical goals first, then matches remaining goals by case name or, for
-unnamed goals, by order. A split can close one goal and add several cases.
-
-The command uses the current line, separating inline tactics at =by= and
-semicolons and excluding trailing line comments. For a multiline tactic
-or a nested expression, select the exact tactic first. Lean supplies the
-states at the two boundaries. An unavailable state leaves the view alone.
-
-** Optional Lean tools
-
-Each command looks up its executable on =exec-path= for local buffers.
-Install only the tools you use. The default server remains =lake serve=.
-
-- Run =M-x leaner-ts-leansail-ensure= before starting another server to
-  connect Eglot to =leansail serve= over standard I/O. An existing Eglot
-  connection is reused.
-- Run =M-x leaner-ts-format-buffer= to format with =leanwisp=.
-- Run =M-x leaner-ts-fix-source= to apply the fixes that =leankeel=
-  verifies by re-elaboration. Rejected suggestions are left out.
-- Enable =M-x leaner-ts-leanwake-mode= to profile the saved file in its
-  Lake project on activation and after each save. The mode line shows
-  elaboration in progress, elapsed time or errors. Editing clears it.
-
-Formatting and fixing send the whole buffer over standard input, including
-unsaved edits. They update the buffer asynchronously in one undo step and
-leave saving to you. Editing while a tool runs discards its result.
-
-To add =leankeel= diagnostics to Flymake in trusted projects, use:
-
-#+begin_src emacs-lisp
-  (add-hook 'leaner-ts-mode-hook
-            (lambda ()
-              (when (executable-find "leankeel")
-                (add-hook 'flymake-diagnostic-functions #'leaner-ts-flymake nil t)
-                (flymake-mode 1))))
-#+end_src
-
-** Symbols and modules
-
-Type =\alpha= then complete at point (=C-M-i=) to insert =α=. Alternatively,
-use =M-x set-input-method RET Leaner= and type the same abbreviation; =C-\=
-then toggles the method. Templates such as =\<>= insert paired delimiters
-and position the cursor inside them. =C-c C-i= offers the same table with
-the Unicode character and name in its annotations.
-
-Module completion is active after =import=. =C-c C-m= opens a module's source;
-use a prefix argument to rebuild the module index after adding files or
-dependencies. The index combines the project's source files and Lake's
-=LEAN_PATH=. Source lookup uses Lake's =LEAN_SRC_PATH=, which includes custom
-=srcDir= settings, then standard Lake and Lean toolchain layouts.
-
-=C-c C-s= asks Loogle asynchronously. Select a result grouped by module and
-annotated with its type to insert its name. The search service covers its
-own library snapshot; Lean checks the inserted name in your local project.
-
-* Customize
-
-=leaner-ts-indent-offset= controls the indentation width (default: 2).
-=treesit-font-lock-level= selects the amount of syntax highlighting.
-=leaner-ts-infoview-delay= controls the idle update delay (default: 0.3 seconds).
-=leaner-ts-infoview-start-function= starts the server when the infoview finds
-none (default: =leaner-ts-eglot-ensure=); the view fills once the server is
-ready.
-=leaner-ts-infoview-hover= shows the popup for the term under the mouse
-(default: t; nil turns it off), and =leaner-ts-infoview-hover-delay= is how
-long the mouse rests before it appears (default: 0.3 seconds). The popup
-needs a graphical frame.
-
-These infoview options default to nil, except =leaner-ts-infoview-show-all-messages=
-(default: t); =t= in an infoview toggles them for that view:
-
-- =leaner-ts-infoview-goal-first=: display each goal before its assumptions.
-- =leaner-ts-infoview-hide-type-assumptions=: hide assumptions that are types.
-- =leaner-ts-infoview-hide-instance-assumptions=: hide instance assumptions.
-- =leaner-ts-infoview-hide-inaccessible-assumptions=: hide names with =✝=.
-- =leaner-ts-infoview-hide-let-values=: hide the values of =let= assumptions.
-- =leaner-ts-infoview-hide-goal-names=: hide case names such as =case left=.
-- =leaner-ts-infoview-show-all-messages=: list every message of the file.
-
-=leaner-ts-infoview-widget-functions= and
-=leaner-ts-infoview-panel-widget-functions= map Lean widget module names to
-Emacs renderers for widgets that need their own drawing.
-=leaner-ts-loogle-url= selects the Loogle JSON endpoint.
-
-=leaner-ts-infoview-display-action= places a new infoview (default: a window
-to the right); =display-buffer-alist= overrides it.
-=leaner-ts-infoview-folded-sections= lists the sections that start folded
-(default: =All messages=). The faces =leaner-ts-infoview-section=,
-=leaner-ts-infoview-goal-count=, =leaner-ts-infoview-case=,
-=leaner-ts-infoview-hypothesis=, =leaner-ts-infoview-inaccessible=,
-=leaner-ts-infoview-turnstile= and =leaner-ts-infoview-term-highlight= style
-the view; =leaner-ts-infoview-hover= and =leaner-ts-infoview-hover-border=
-color the popup.
-
-For a
-one-line goal in source-buffer ElDoc, add =leaner-ts-eldoc-goal= to that
-buffer's =eldoc-documentation-functions= after loading =leaner-ts-infoview=.
-
-* Contribution
-Development uses [[https://nixos.org][Nix]] and [[https://github.com/conao3/keg.el][keg]].
-
-#+begin_src shell
-  nix develop                       # Enter the development shell
-  make check                        # Run lint and test
-  make integration                  # Test against a real Lean server
-  nix run                           # Start Emacs with leaner-ts-mode loaded
-  nix fmt                           # Format the Nix files
-#+end_src
-
-The development shell builds the pinned grammar and exports
-=LEANER_TS_GRAMMAR_DIR= for the editing tests. For development outside Nix,
-install the grammar with =leaner-ts-install-grammar= before running =make check=.
-Tests require a working grammar and exercise actual parsing, fontification,
-indentation, navigation, comments, project discovery, and typing a newline.
-The integration test starts =lake serve= for =test/fixtures/lsp= and checks
-real goal states, partial-term types, definition lookup, freeze/pin behavior,
-module discovery, diagnostics, RPC reference release, lazy trace expansion,
-applying a =Try this= suggestion, and refreshing after new diagnostics. It
-runs the infoview checks through Eglot and lsp-mode. On Emacs 31.1 or newer,
-it also tests vowls when both vow and vowls are on =load-path=.
-The CI matrix runs the same checks with Lean 4.35.0, Eglot 1.20 or newer, and
-the current lsp-mode.
-
-Releases run from GitHub Actions. The workflow bumps the version in
-=leaner-ts-mode.el=, =flake.nix= and the Loogle User-Agent, runs =make check=,
-pushes the commit with the tag =v<version>=, and creates the GitHub Release:
-
-#+begin_src shell
-  gh workflow run release.yml --ref master -f version_bump=patch
-#+end_src
-
-Indentation scenarios include the cases exercised by
-[[https://github.com/Julian/lean.nvim/blob/main/spec/indent_spec.lua][lean.nvim's indent tests]]:
-=where= fields, nested =by=, focus dots, branches, multiline types, and explicit
-dedents. Lean's extensible syntax motivates the flat grammar; the grammar's
-own README describes the tradeoff.
+- [[file:docs/usage-and-customization.org][docs/usage-and-customization.org]]: Proof editing workflows, infoview keys and widgets, Eglot / =lsp-mode= / =vowls= setup, tactic diff, optional tools (=leansail=, =leanwisp=, =leankeel=, =leanwake=), Loogle search, and full customization options.
 
 * License
-The abbreviation data is adapted from the official vscode-lean4 extension,
-commit =363e8cc9c0993fc036044bb475d69e1a2ed2465a=. Its Apache-2.0 license is
-included in =COPYING.unicode=; attribution is in =NOTICE=.
 
-#+begin_example
-  General Public License Version 3 (GPLv3)
-  Copyright (c) Naoya Yamashita - https://conao3.com
-  https://github.com/conao3/leaner-ts-mode.el/blob/master/LICENSE
-#+end_example
-
-* Author
-- Naoya Yamashita ([[https://github.com/conao3][conao3]])
+Licensed under the GNU General Public License v3.0. See [[file:LICENSE][LICENSE]] for details. Unicode abbreviation data from =vscode-lean4= is licensed under Apache-2.0; see [[file:COPYING.unicode][COPYING.unicode]].
