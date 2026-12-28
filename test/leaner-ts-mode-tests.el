@@ -171,6 +171,14 @@
        (goto-char (point-max)) (newline-and-indent) (buffer-string))
      "structure Box where\n  value : Nat\n  ")
     (:equal
+     (leaner-ts-test--buffer "example : True := by\n\nend Outer\n"
+       (goto-char (point-min)) (end-of-line) (newline-and-indent) (buffer-string))
+     "example : True := by\n  \n\nend Outer\n")
+    (:equal
+     (leaner-ts-test--buffer "example : True := by\n  skip\n\nexample : True := by\n  trivial\n"
+       (goto-char (point-min)) (forward-line 1) (end-of-line) (newline-and-indent) (buffer-string))
+     "example : True := by\n  skip\n  \n\nexample : True := by\n  trivial\n")
+    (:equal
      (leaner-ts-test--buffer ""
        (indent-for-tab-command) (buffer-string))
      "")
