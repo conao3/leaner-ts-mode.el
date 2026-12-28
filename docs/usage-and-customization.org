@@ -144,6 +144,10 @@ then toggles the method. Templates such as =\<>= insert paired delimiters
 and position the cursor inside them. =C-c C-i= offers the same table with
 the Unicode character and name in its annotations.
 
+Command keywords such as =example=, =theorem= and =#eval= complete at the
+beginning of a line, also after attributes and modifiers. Names from the
+language server are not offered there.
+
 Module completion is active after =import=. =C-c C-m= opens a module's source;
 use a prefix argument to rebuild the module index after adding files or
 dependencies. The index combines the project's source files and Lake's

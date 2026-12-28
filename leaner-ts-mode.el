@@ -120,6 +120,43 @@
             "infix" "infixl" "infixr" "prefix" "postfix"))
   "Keywords introducing command boundaries.")
 
+(defconst leaner-ts--modifier-keywords
+  '("private" "protected" "public" "noncomputable" "partial" "unsafe" "nonrec"
+    "meta" "local" "scoped")
+  "Keywords modifying the declaration that follows them.")
+
+(defconst leaner-ts--line-keywords
+  (append (remove "import all" leaner-ts--command-keywords)
+          leaner-ts--modifier-keywords
+          '("#check" "#check_failure" "#eval" "#exit" "#guard" "#guard_msgs"
+            "#print" "#reduce" "#synth" "#version" "#where"
+            "attribute" "declare_syntax_cat" "decreasing_by" "deriving"
+            "grind_pattern" "include" "module" "omit" "run_cmd" "simproc"
+            "termination_by" "where"))
+  "Keywords completed at the beginning of a line.")
+
+(defun leaner-ts-keyword-completion-at-point ()
+  "Complete the command keyword at the beginning of the line.
+The keyword may follow attributes and modifiers.  The Lean server does
+not complete these keywords.  The completion is exclusive, because the
+server can offer unrelated names here and a completion UI keeps using
+them after the input is corrected to a keyword."
+  (let ((beg (save-excursion
+               (skip-syntax-backward "w_")
+               (when (eq (char-before) ?#) (backward-char))
+               (point)))
+        (end (save-excursion (skip-syntax-forward "w_") (point))))
+    (when (and (string-match-p
+                (concat "\\`\\(?:\\(?:@\\[[^]\n]*\\]\\|"
+                        (regexp-opt leaner-ts--modifier-keywords)
+                        "\\)[ \t]+\\)*\\'")
+                (buffer-substring-no-properties (line-beginning-position) beg))
+               (let ((state (save-excursion (syntax-ppss beg))))
+                 (not (or (nth 3 state) (nth 4 state)))))
+      (list beg end leaner-ts--line-keywords
+            :annotation-function (lambda (_candidate) " keyword")
+            :company-kind (lambda (_candidate) 'keyword)))))
+
 (defvar-local leaner-ts--cache nil
   "Cached layout key, commands, and definition-name positions.")
 
@@ -598,6 +635,9 @@ Indentation follows lexical layout and preserves explicit proof indentation."
               indent-tabs-mode nil
               leaner-ts--cache nil)
   (add-hook 'project-find-functions #'leaner-ts--project-find nil t)
+  ;; Run before LSP completion, which offers unrelated names at the
+  ;; beginning of a line when the text there can continue a proof.
+  (add-hook 'completion-at-point-functions #'leaner-ts-keyword-completion-at-point -10 t)
   (add-hook 'completion-at-point-functions #'leaner-ts-module-completion-at-point nil t)
   (add-hook 'completion-at-point-functions #'leaner-ts-symbol-completion-at-point nil t)
   (add-hook 'eglot-managed-mode-hook #'leaner-ts--eglot-managed nil t)

@@ -60,6 +60,37 @@
     (:eq (leaner-ts-test--buffer "def quote : Char := '\"'\ndef value := 10\n"
            (nth 3 (syntax-ppss (1- (point-max))))) nil)))
 
+(defun leaner-ts-test--complete (text)
+  "Return TEXT after completing at its end in Lean mode."
+  (leaner-ts-test--buffer text
+    (goto-char (point-max)) (completion-at-point) (buffer-string)))
+
+(cort-deftest leaner-ts-mode/keyword-completion
+  '((:equal (leaner-ts-test--complete "exam") "example")
+    (:equal (leaner-ts-test--complete "namespace A\n\ntheor") "namespace A\n\ntheorem")
+    (:equal (leaner-ts-test--complete "@[simp] private theor") "@[simp] private theorem")
+    (:equal (leaner-ts-test--complete "nonc") "noncomputable")
+    (:equal (leaner-ts-test--complete "#ev") "#eval")
+    (:equal (leaner-ts-test--complete "deri") "deriving")
+    (:equal (leaner-ts-test--complete "scoped nota") "scoped notation")
+    (:eq (leaner-ts-test--buffer "#check exam"
+           (goto-char (point-max)) (leaner-ts-keyword-completion-at-point))
+         nil)
+    (:equal (leaner-ts-test--complete "def x := exam") "def x := exam")
+    (:equal (leaner-ts-test--complete "example : True := by\n  exam")
+            "example : True := by\n  exam")
+    (:equal (leaner-ts-test--complete "/-\nexam") "/-\nexam")
+    (:eq (leaner-ts-test--buffer ""
+           (add-hook 'completion-at-point-functions #'ignore nil t)
+           (car completion-at-point-functions))
+         'leaner-ts-keyword-completion-at-point)
+    (:equal (leaner-ts-test--buffer "examplea"
+              (add-hook 'completion-at-point-functions
+                        (lambda () (list (line-beginning-position) (point) '("exampleab")))
+                        nil t)
+              (goto-char (point-max)) (completion-at-point) (buffer-string))
+            "examplea")))
+
 (cort-deftest leaner-ts-mode/indentation
   '((:equal (leaner-ts-test--indent "structure Pair where\nfirst : Nat\nsecond : Nat\n")
             "structure Pair where\n  first : Nat\n  second : Nat\n")
