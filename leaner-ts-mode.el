@@ -86,6 +86,9 @@
   (let ((table (make-syntax-table)))
     (modify-syntax-entry ?_ "w" table)
     (modify-syntax-entry ?' "_" table)
+    ;; Operators are not parts of names.
+    (dolist (operator '(?= ?< ?> ?+ ?* ?& ?|))
+      (modify-syntax-entry operator "." table))
     (modify-syntax-entry ?/ ". 14n" table)
     (modify-syntax-entry ?- ". 123b" table)
     (modify-syntax-entry ?\n "> b" table)

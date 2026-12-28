@@ -60,6 +60,17 @@
     (:eq (leaner-ts-test--buffer "def quote : Char := '\"'\ndef value := 10\n"
            (nth 3 (syntax-ppss (1- (point-max))))) nil)))
 
+(defun leaner-ts-test--symbol (text)
+  "Return the symbol at the end of TEXT in Lean mode."
+  (leaner-ts-test--buffer text
+    (goto-char (point-max)) (thing-at-point 'symbol t)))
+
+(cort-deftest leaner-ts-mode/symbol-syntax
+  '((:eq (leaner-ts-test--symbol "def value : Nat :=") nil)
+    (:eq (leaner-ts-test--symbol "#eval a &&") nil)
+    (:eq (leaner-ts-test--symbol "#eval a <|>") nil)
+    (:equal (leaner-ts-test--symbol "#eval a+foo_bar'") "foo_bar'")))
+
 (defun leaner-ts-test--complete (text)
   "Return TEXT after completing at its end in Lean mode."
   (leaner-ts-test--buffer text
