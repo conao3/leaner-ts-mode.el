@@ -426,6 +426,132 @@ whose code is returned.  Empty lines remain separators."
       (setq code (leaner-ts--line-code)))
     code))
 
+(defconst leaner-ts--declaration-line-regexp
+  (concat "\\`[ \t]*\\(?:\\(?:@\\[[^]]*\\]\\|"
+          (regexp-opt leaner-ts--modifier-keywords 'symbols)
+          "\\)[ \t]*\\)*"
+          (regexp-opt leaner-ts--declaration-keywords 'symbols))
+  "Regexp matching the code of a line that begins a declaration.")
+
+(defun leaner-ts--enclosing-lines (function)
+  "Call FUNCTION for the lines above that enclose the current line.
+A line encloses the current line when it is less indented than every
+line of code between them.  FUNCTION is called at the beginning of a
+line with its code, the column of its code after focus dots, and the
+smallest indentation between the lines or nil.  It returns an
+indentation column or nil.  Return the columns that are not nil, from
+the innermost line."
+  (save-excursion
+    (let (limit columns)
+      (forward-line 0)
+      (while (and (not (eql limit 0)) (not (bobp)))
+        (forward-line -1)
+        (let* ((code (leaner-ts--line-code))
+               (indent (current-indentation)))
+          (when (and (or (null limit) (< indent limit))
+                     (not (string-empty-p (string-trim code))))
+            (when-let* ((column (funcall function code
+                                         (progn (string-match "\\`[ \t·]*" code) (match-end 0))
+                                         limit)))
+              (push column columns))
+            ;; `then' on its own line belongs to the `if' above.
+            (unless (string-match-p "\\`[ \t]*then\\_>" code)
+              (setq limit indent)))))
+      (nreverse columns))))
+
+(defun leaner-ts--open-if-p (code)
+  "Return non-nil if CODE has an `if' without its `else'."
+  (let ((start 0) (open 0))
+    (while (string-match "\\_<\\(?:\\(if\\)\\|else\\)\\_>" code start)
+      (setq start (match-end 0)
+            open (if (match-beginning 1) (1+ open) (max 0 (1- open)))))
+    (> open 0)))
+
+(defun leaner-ts--alternative-column (code column limit existing)
+  "Return the column of a `|' alternative below a line with CODE, or nil.
+COLUMN and LIMIT are as in `leaner-ts--enclosing-lines'.  EXISTING is
+the column of the alternative."
+  (let ((inner (+ column leaner-ts-indent-offset))
+        (declaration (string-match-p leaner-ts--declaration-line-regexp code)))
+    (cond
+     ((string-match-p "\\`[ \t]*|\\(?:[ \t]\\|\\'\\)" code) column)
+     ((string-match-p
+       "\\_<with[ \t]*\\'\\|\\_<\\(?:cases\\|induction\\)\\_>[^|]*\\_<with\\_>[^|]*\\'" code)
+      ;; Alternatives may also be indented from their `match'.
+      (if (or declaration (and (null limit) (= existing inner))) inner column))
+     ;; The failure case of a pattern, as in `let some x := e'.
+     ((and (null limit) (string-match-p "\\`[ \t·]*let[ \t].*\\(?::=\\|←\\)[ \t]*[^ \t]" code)) inner)
+     ((string-match-p "\\_<\\(?:fun\\|macro_rules\\|elab_rules\\)[ \t]*\\'" code) inner)
+     ;; Constructors, or the equations of a function under `where'.
+     ((and (string-match-p "\\_<where[ \t]*\\'" code)
+           ;; Constructors after a header of several lines follow its first line.
+           (or limit declaration (string-match-p "\\`[ \t]*where" code)))
+      (+ (or limit column) leaner-ts-indent-offset))
+     ((and (or declaration (string-match-p "\\`[ \t]*let rec\\_>" code))
+           (not (string-match-p ":=" code)))
+      inner))))
+
+(defun leaner-ts--clause-column (code existing)
+  "Return the column of a line whose CODE continues a construct above, or nil.
+Prefer the column EXISTING when it fits one of the enclosing constructs."
+  (let ((columns
+         (cond
+          ((string-match-p "\\`else\\_>" code)
+           (leaner-ts--enclosing-lines
+            (lambda (line column _limit)
+              (and (or (leaner-ts--open-if-p line)
+                       (string-match-p "\\`[ \t]*then\\_>" line))
+                   column))))
+          ((string-match-p "\\`\\(?:catch\\|finally\\)\\_>" code)
+           (leaner-ts--enclosing-lines
+            (lambda (line column _limit)
+              (and (string-match-p "\\_<try\\_>\\|\\`[ \t]*catch\\_>" line) column))))
+          ((string-match-p "\\`|\\(?:[ \t]\\|\\'\\)" code)
+           (leaner-ts--enclosing-lines
+            (lambda (line column limit)
+              (leaner-ts--alternative-column line column limit existing))))
+          ((string-match-p "\\`where\\_>" code)
+           (leaner-ts--enclosing-lines
+            (lambda (line column _limit)
+              (and (string-match-p leaner-ts--declaration-line-regexp line) column))))
+          ((string-match-p "\\`\\(?:termination_by\\|decreasing_by\\)\\_>" code)
+           (leaner-ts--enclosing-lines
+            (lambda (line column _limit)
+              (cond
+               ((or (string-match-p "\\`[ \t]*let rec\\_>" line)
+                    (string-match-p leaner-ts--declaration-line-regexp line))
+                column)
+               ((string-match-p "\\`[ \t]*where[ \t]*\\'" line)
+                (+ column leaner-ts-indent-offset)))))))))
+    (if (memq existing columns) existing (car columns))))
+
+(defun leaner-ts--electric-indent (char)
+  "Return `do-indent' when CHAR completes a clause at the beginning of a line.
+The clause then moves to the construct that it continues."
+  (when (and (derived-mode-p 'leaner-ts-mode)
+             (memq char '(?e ?h ?y ?\s))
+             (save-excursion
+               (let ((end (point)))
+                 (back-to-indentation)
+                 (string-match-p
+                  (concat "\\`\\(?:| \\|"
+                          (regexp-opt '("else" "catch" "finally" "where"
+                                        "termination_by" "decreasing_by"))
+                          "\\)\\'")
+                  (buffer-substring-no-properties (min (point) end) end)))))
+    'do-indent))
+
+(defun leaner-ts--logical-line-start (bracket)
+  "Move from a line to the line where its code at the depth of BRACKET starts.
+BRACKET is the position of the innermost open bracket, or nil."
+  (forward-line 0)
+  (let (open)
+    (while (and (setq open (nth 1 (save-excursion (syntax-ppss (point)))))
+                (not (eql open bracket))
+                (or (null bracket) (> open bracket)))
+      (goto-char open)
+      (forward-line 0))))
+
 (defun leaner-ts--indent-column ()
   "Return a lexical indentation column for the current line."
   (save-excursion
@@ -434,11 +560,14 @@ whose code is returned.  Empty lines remain separators."
            (existing (current-indentation))
            (state (syntax-ppss))
            (current (string-trim-left (leaner-ts--line-code)))
-           (offset leaner-ts-indent-offset))
+           (offset leaner-ts-indent-offset)
+           (clause (and (not (nth 3 state)) (not (nth 4 state))
+                        (leaner-ts--clause-column current existing))))
       (cond
        ((or (nth 3 state) (nth 4 state)) existing)
        ((and (nth 1 state) (looking-at "[])}⟩⦄]"))
         (goto-char (nth 1 state)) (current-indentation))
+       (clause)
        ((and (> existing 0) (= (% existing (max 1 offset)) 0)) existing)
        ;; On an empty line, `treesit-node-at' returns a node from a later line.
        ((and (not (string-empty-p current))
@@ -450,17 +579,28 @@ whose code is returned.  Empty lines remain separators."
                         (or (member text leaner-ts--command-keywords)
                             (string-prefix-p "#" text)))))) 0)
        ((string-prefix-p "@[" current) 0)
-       ((nth 1 state)
+       ((and (nth 1 state)
+             (>= (nth 1 state)
+                 (save-excursion
+                   (forward-line -1)
+                   (leaner-ts--previous-line-code)
+                   (leaner-ts--logical-line-start (nth 1 state))
+                   (point))))
         (goto-char (nth 1 state)) (+ (current-indentation) offset))
        ((= (line-beginning-position) (point-min)) 0)
        (t
         (forward-line -1)
         (let* ((previous (leaner-ts--previous-line-code))
-               (base (current-indentation))
-               (focused (string-match-p "\\`[ \t]*·" previous)))
+               (first (save-excursion
+                        (leaner-ts--logical-line-start (nth 1 state))
+                        (cons (current-indentation) (leaner-ts--line-code))))
+               (base (car first))
+               (focused (string-match-p "\\`[ \t]*·" (cdr first)))
+               (declaration (string-match-p leaner-ts--declaration-line-regexp
+                                            (cdr first))))
           (cond
            ((string-empty-p (string-trim previous)) existing)
-           ((string-match-p "\\`[·|]" current)
+           ((string-prefix-p "·" current)
             (let ((bullet (substring current 0 1)) found)
               (while (and (not found) (>= (current-indentation) offset))
                 (when (string-prefix-p bullet (string-trim-left (leaner-ts--line-code)))
@@ -468,10 +608,19 @@ whose code is returned.  Empty lines remain separators."
                 (unless found
                   (if (= (forward-line -1) 0) nil (setq found 0))))
               (or found base)))
-           ((string-match-p ":[ \t]*\\'" previous) (+ base (* 2 offset)))
+           ;; Binders on the lines after the name of a declaration.
+           ((and declaration (string-match-p "\\`[({⦃[]" current)
+                 (not (string-match-p ":=\\|\\_<where\\_>" previous)))
+            (+ base (* 2 offset)))
+           ((string-match-p ":[ \t]*\\'" previous)
+            (if (string-match-p "\\`[ \t]+[({⦃[]" (cdr first)) base
+              (+ base (* 2 offset))))
+           ((and (string-match-p "\\`_[ \t]" current)
+                 (string-match-p "\\_<calc[ \t]+[^ \t]" (cdr first)))
+            (+ base offset))
            ((string-match-p "\\(?:\\`[ \t]*\\|·[ \t]*\\)sorry[ \t]*\\'" previous)
             (max 0 (- (+ base (if focused offset 0)) offset)))
-           ((string-match-p ":=[ \t]*\\'" previous)
+           ((string-match-p ":=[ \t]*\\(?:by\\|do\\)?[ \t]*\\'" previous)
             (let ((owner (cl-find-if
                           (lambda (entry)
                             (and (<= (plist-get entry :start) (point))
@@ -480,11 +629,15 @@ whose code is returned.  Empty lines remain separators."
               (if (and owner
                        (equal (save-excursion
                                 (goto-char (plist-get owner :position))
-                                (search-forward ":=" bol t))
+                                (and (re-search-forward ":=\\|\\_<where\\_>" bol t)
+                                     (eq (char-before) ?=) (point)))
                               (+ (line-beginning-position)
-                                 (or (string-match ":=[ \t]*\\'" previous) 0) 2)))
+                                 (or (string-match
+                                      ":=[ \t]*\\(?:by\\|do\\)?[ \t]*\\'" previous)
+                                     0)
+                                 2)))
                   (+ (plist-get owner :indent) offset)
-                (+ base offset))))
+                (+ base offset (if focused offset 0)))))
            ((string-match-p
              "\\(?:\\_<\\(?:by\\|do\\|try\\|finally\\|then\\|else\\|where\\|calc\\|from\\|extends\\|deriving\\)\\_>\\|=>\\| =\\|[{[(⟨⦃]\\)[ \t]*\\'"
              previous)
@@ -643,6 +796,7 @@ Indentation follows lexical layout and preserves explicit proof indentation."
   (add-hook 'completion-at-point-functions #'leaner-ts-keyword-completion-at-point -10 t)
   (add-hook 'completion-at-point-functions #'leaner-ts-module-completion-at-point nil t)
   (add-hook 'completion-at-point-functions #'leaner-ts-symbol-completion-at-point nil t)
+  (add-hook 'electric-indent-functions #'leaner-ts--electric-indent nil t)
   (add-hook 'eglot-managed-mode-hook #'leaner-ts--eglot-managed nil t)
   (setq-local mode-line-process
               '(:eval (when (and (> leaner-ts--processing 0) (leaner-ts-lsp-connected-p))

@@ -136,6 +136,53 @@
     (:equal (leaner-ts-test--indent "example : True := by\n  trivial\n\n#check True\n")
             "example : True := by\n  trivial\n\n#check True\n")))
 
+(defun leaner-ts-test--type (text)
+  "Return the result of typing TEXT in Lean mode.
+Omit the indentation of TEXT, so that the mode supplies it."
+  (leaner-ts-test--buffer ""
+    (let ((electric-indent-mode nil))
+      (electric-indent-mode 1)
+      (dolist (char (string-to-list (replace-regexp-in-string "\n +" "\n" text)))
+        (let ((last-command-event char))
+          (call-interactively (if (eq char ?\n) #'newline #'self-insert-command)))))
+    (buffer-string)))
+
+(defmacro leaner-ts-test--typed (&rest texts)
+  "Return cort cases that type each of TEXTS and expect the same text."
+  `',(mapcar (lambda (text) `(:equal (leaner-ts-test--type ,text) ,text)) texts))
+
+(cort-deftest leaner-ts-mode/clause-indentation
+  (leaner-ts-test--typed
+   "def f (a : Nat) : Nat :=\n  if a = 0 then\n    1\n  else if a = 1 then\n    2\n  else\n    3"
+   "def f (a b : Nat) : Nat :=\n  if a = 0 then\n    if b = 0 then\n      1\n    else\n      2\n  else\n    3"
+   "def f (a : Nat) : Nat :=\n  if a = 0\n  then 1\n  else 2"
+   "def d : Request → String\n  | .deposit n => \"d\"\n  | .inspect => \"i\""
+   "def d (r : Option Nat) : Nat :=\n  match r with\n  | some n =>\n    n + 1\n  | none =>\n    0"
+   "theorem t (h : p ∨ q) : q ∨ p := by\n  cases h with\n  | inl hp =>\n    exact Or.inr hp\n  | inr hq =>\n    exact Or.inl hq"
+   "def m : IO Unit := do\n  try\n    IO.println 1\n  catch e =>\n    IO.println e\n  finally\n    IO.println 2"
+   "def m : IO Unit := do\n  let some x := e\n    | return"
+   "def f (n : Nat) : Nat :=\n  g n\nwhere\n  g : Nat → Nat\n    | 0 => 0\n    | n + 1 => n"
+   "def f (n : Nat) : Nat :=\n  match n with\n  | 0 => 0\n  | n + 1 => f n\ntermination_by n"))
+
+(cort-deftest leaner-ts-mode/layout-indentation
+  '((:equal (leaner-ts-test--indent "def f (a : Nat) : Nat :=\nif a = 0 then\n1\nelse\n2\n")
+            "def f (a : Nat) : Nat :=\n  if a = 0 then\n    1\n  else\n    2\n")
+    (:equal (leaner-ts-test--indent "def f (a : Nat) : Nat :=\n  if a = 0 then\n    1\n    else\n    2\n")
+            "def f (a : Nat) : Nat :=\n  if a = 0 then\n    1\n  else\n    2\n")
+    (:equal (leaner-ts-test--indent "theorem t\n(h : p)\n(k : q) :\np := by\nexact h\n")
+            "theorem t\n    (h : p)\n    (k : q) :\n    p := by\n  exact h\n")
+    (:equal (leaner-ts-test--indent "example : p := by\n  simp [a,\n    b]\nexact h\n")
+            "example : p := by\n  simp [a,\n    b]\n  exact h\n")
+    (:equal (leaner-ts-test--indent "def m := run (do\nif a then\nf\ng)\n")
+            "def m := run (do\n  if a then\n    f\n    g)\n")
+    (:equal (leaner-ts-test--indent "example : p := by\n  · cases h with\n    | a => simp\n    | b => simp\n")
+            "example : p := by\n  · cases h with\n    | a => simp\n    | b => simp\n")
+    (:equal (leaner-ts-test--indent "example : p := by\n  match h with\n    | a => simp\n    | b => simp\n")
+            "example : p := by\n  match h with\n    | a => simp\n    | b => simp\n")
+    (:equal (leaner-ts-test--indent "def f (x : A) : A :=\n  x\n  |>.g\n")
+            "def f (x : A) : A :=\n  x\n  |>.g\n")
+    (:equal (leaner-ts-test--type "def f : Nat :=\n  elsewhere") "def f : Nat :=\n  elsewhere")))
+
 (cort-deftest leaner-ts-mode/declarations
   '((:equal
      (leaner-ts-test--buffer
