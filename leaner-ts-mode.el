@@ -608,6 +608,12 @@ BRACKET is the position of the innermost open bracket, or nil."
                 (unless found
                   (if (= (forward-line -1) 0) nil (setq found 0))))
               (or found base)))
+           ;; Before the first equation, RET has no leading bar to align.
+           ((and declaration
+                 (save-excursion (goto-char bol) (eolp))
+                 (string-match-p "\\_<def\\_>[ \t]+[^ \t:]+[ \t]*:[ \t]*[^ \t]" previous)
+                 (not (string-match-p ":=" previous)))
+            (+ base offset))
            ;; Binders on the lines after the name of a declaration.
            ((and declaration (string-match-p "\\`[({⦃[]" current)
                  (not (string-match-p ":=\\|\\_<where\\_>" previous)))

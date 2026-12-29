@@ -256,6 +256,14 @@ Omit the indentation of TEXT, so that the mode supplies it."
        (goto-char (point-max)) (newline-and-indent) (buffer-string))
      "example : True := by\n  ")
     (:equal
+     (leaner-ts-test--buffer "def total : List Nat → Nat\n\nend Outer\n"
+       (goto-char (point-min)) (end-of-line) (newline-and-indent) (buffer-string))
+     "def total : List Nat → Nat\n  \n\nend Outer\n")
+    (:equal
+     (leaner-ts-test--buffer "def n : Nat := 1"
+       (goto-char (point-max)) (newline-and-indent) (current-column))
+     0)
+    (:equal
      (leaner-ts-test--buffer "structure Box where\n  value : Nat"
        (goto-char (point-max)) (newline-and-indent) (buffer-string))
      "structure Box where\n  value : Nat\n  ")
