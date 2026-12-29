@@ -542,7 +542,7 @@ The clause then moves to the construct that it continues."
     'do-indent))
 
 (defun leaner-ts--logical-line-start (bracket)
-  "Move from a line to the line where its code at the depth of BRACKET starts.
+  "Move from a line to the start of its code at the depth of BRACKET.
 BRACKET is the position of the innermost open bracket, or nil."
   (forward-line 0)
   (let (open)
